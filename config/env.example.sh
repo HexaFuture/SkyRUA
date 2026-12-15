@@ -18,4 +18,4 @@ unset HTTP_PROXY HTTPS_PROXY http_proxy https_proxy ALL_PROXY all_proxy
 export ACCEPT_EULA=Y OMNI_KIT_ACCEPT_EULA=YES PRIVACY_CONSENT=N PYTHONNOUSERSITE=1
 
 # A folder for temporary files of our own (IsaacLab writes to $TMPDIR/isaaclab, which in /tmp may be another user's)
-export TMPDIR=/tmp/$USER-skyrua; mkdir -p "$TMPDIR"
+export TMPDIR="/tmp/skyrua-$(id -u)"; mkdir -p -m 700 "$TMPDIR"

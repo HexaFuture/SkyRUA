@@ -277,7 +277,9 @@ class BoardEpisode:
             self.rec.event({"kind": "error", "traceback": traceback.format_exc()})
             print(traceback.format_exc(), flush=True)
         if self.stopping:
-            error = "Stopped: Stop was pressed. Variables defined so far are kept."
+            error = "Stopped: Stop was pressed. " + (
+                "The code did not end, and the Python process was restarted: all variables are lost."
+                if "all variables are lost" in (error or "") else "Variables defined so far are kept.")
         elif record["stopped"] and self.bridge.over:
             error = "EpisodeOver: the episode is over"
         after, seconds = self.bridge.actions_out, round(time.time() - t0, 2)

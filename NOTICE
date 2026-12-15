@@ -21,12 +21,13 @@ https://github.com/RoboDojo-Benchmark/RoboDojo
   - scripts/robodojo-layout-ids.patch changes RoboDojo's env/seed_manager/seed_manager.py so that
     ROBODOJO_LAYOUT_IDS selects the layouts of an evaluation;
   - skyrua/board/runs.py groups the tasks as RoboDojo's scripts/internal/task_inventory.py does;
-  - RoboDojo itself, with its tasks, assets and scoring, is not part of this repository.
+  - apart from these, RoboDojo, with its tasks, assets and scoring, is not part of this repository.
 
 XPolicyLab (Apache License 2.0)
 https://github.com/XPolicyLab/XPolicyLab
-  - xpolicylab/SkyRUA follows the layout of XPolicyLab's policy folders.  XPolicyLab itself is not part
-    of this repository.
+  - xpolicylab/SkyRUA is made from XPolicyLab's policy/demo_policy: eval.sh, setup_eval_policy_server.sh,
+    setup_eval_env_client.sh and deploy.yml are changed copies of its files.  XPolicyLab itself is not
+    part of this repository.
 
 ------------------------------------------------------------------------------------------------------
 RoboDojo's licence, for what is taken from its code:

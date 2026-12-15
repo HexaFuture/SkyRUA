@@ -22,7 +22,7 @@ import traceback
 from multiprocessing.connection import Connection
 from pathlib import Path
 
-from .sandbox import cell_builtins, confine
+from .sandbox import cell_builtins, confine, end_with_host
 
 #: The longest output and the longest error text of a cell (characters).
 OUTPUT_CAP, ERROR_CAP = 200_000, 20_000
@@ -233,6 +233,7 @@ def main(argv: list[str]) -> None:
     """argv: the socket's number, the workspace, the folder this package is in, the computing time of a cell (s)."""
     conn, workspace, root, cpu_s = Connection(int(argv[0])), Path(argv[1]), Path(argv[2]), float(argv[3])
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # the host interrupts cells, never the loop
+    end_with_host()
     workspace.mkdir(parents=True, exist_ok=True)
     os.chdir(workspace)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))

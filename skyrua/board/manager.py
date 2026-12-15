@@ -43,7 +43,6 @@ import signal
 import socket
 import threading
 import time
-from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
@@ -295,8 +294,9 @@ class Handler(BaseHTTPRequestHandler):
                 "Location": "/" + quote(url.path.lstrip("/"), safe="/") + (f"?{rest}" if rest else ""),
                 "Set-Cookie": f"board_key={key}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000"})
             return False
-        cookie = SimpleCookie(self.headers.get("Cookie", "")).get("board_key")
-        if any(self._is_key(k) for k in (given, self.headers.get("X-Board-Key", ""), cookie.value if cookie else "")):
+        # read by hand: cookies of other programs on this host come along, whatever they look like
+        cookies = [c.strip().partition("=") for c in self.headers.get("Cookie", "").split(";")]
+        if any(self._is_key(k) for k in (given, self.headers.get("X-Board-Key", ""), *(v for n, _, v in cookies if n == "board_key"))):
             return True
         if "text/html" in self.headers.get("Accept", ""):
             self._page("key.html", 403)

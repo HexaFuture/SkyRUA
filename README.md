@@ -134,7 +134,8 @@ episodes go on, and the next start finds them again. To end an episode, press **
 
 Before each episode the board looks at what runs on the GPUs. Other people's RoboDojo evaluations count towards
 `--per-gpu`, and an episode starts only where 10 GB of GPU memory are free beside what other programs took in the last ten
-minutes. An episode without room waits up to 15 minutes for it.
+minutes. While there is no room, **Start** is refused; after an episode its GPU is free again within about a minute. An
+episode that has been started but finds its room taken waits up to 15 minutes for it.
 
 ## With an agent
 
@@ -238,8 +239,9 @@ RoboDojo also leaves its own result and a video of each camera in its checkout, 
 
 Whoever can open the page can run code in its sandbox and start simulators.
 
-- The board listens on 127.0.0.1 only, unless it is told otherwise. Other addresses need a key. The connection is plain
-  HTTP: where others can listen in, put a VPN, an SSH tunnel or an HTTPS proxy in front of it.
+- The board listens on 127.0.0.1 only, unless it is told otherwise. Other addresses need a key. On a machine that others
+  log in to as well, use `--key-file` in any case: they can reach 127.0.0.1 too. The connection is plain HTTP: where
+  others can listen in, put a VPN, an SSH tunnel or an HTTPS proxy in front of it.
 - The code runs in a process of its own, locked in by Landlock and seccomp before it starts. It can read the Python
   installation, the packages and the system's libraries, and write into its own workspace only. It has no sockets, starts no
   programs or processes, and sends no signals to others. Without these locks no code runs.

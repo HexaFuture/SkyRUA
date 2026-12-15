@@ -17,6 +17,7 @@ import pytest
 from fakes import Box, FakeTable, drive
 from skyrua.board import prompt
 from skyrua.board.worker import clip
+from skyrua.kernel import host as host_module
 from skyrua.motion.chain import slide
 from skyrua.robot.host import CALLS as TAKEN
 from skyrua.robot.proxy import Robot
@@ -268,6 +269,32 @@ def test_code_is_stopped(session, code):
     assert time.time() - t0 < 5 and cell["error"].startswith("Stopped"), cell
     after = s.run("print(robot.home().ok)" + ("; print(kept)" if "kept" in code else ""))
     assert after["ok"] and after["output"].startswith("True"), after
+
+
+def test_the_verdict_is_kept_under_code_that_catches_everything(session, tmp_path, monkeypatch):
+    """The episode ends (here: no steps are left) while the code goes on: the result is recorded all the same."""
+    monkeypatch.setattr(host_module, "GRACE_S", 1.0)
+    s = session([cube(-0.2, -0.15, RED)], wrap_up_s=15.0)
+    s.table.step_limit = 60
+    s.ask("POST", "/code", {"code": "while True:\n    try:\n        robot.wait(50)\n    except:\n        pass", "wait": False})
+    s.thread.join(40)
+    assert not s.thread.is_alive()
+    record = next((tmp_path / "records").iterdir())
+    assert json.loads((record / "result.json").read_text())["steps"] == 60
+    cell = json.loads((record / "cells.jsonl").read_text().splitlines()[-1])
+    assert cell["error"].startswith("EpisodeOver") and cell["restarted"]
+
+
+def test_stop_under_code_that_catches_everything(session, monkeypatch):
+    monkeypatch.setattr(host_module, "GRACE_S", 1.0)
+    s = session([cube(-0.2, -0.15, RED)])
+    s.run("kept = 5")
+    s.ask("POST", "/code", {"code": "while True:\n    try:\n        robot.wait(50)\n    except:\n        pass", "wait": False})
+    time.sleep(1.0)
+    s.ask("POST", "/halt")
+    s.idle()
+    assert "all variables are lost" in s.ask("GET", "/cells")[1]["cells"][-1]["error"]
+    assert "NameError" in s.run("kept")["error"]
 
 
 def test_one_cell_at_a_time(session):

@@ -22,10 +22,18 @@ import builtins
 import ctypes
 import os
 import platform
+import signal
 from pathlib import Path
 
+_PR_SET_PDEATHSIG = 1
 _PR_SET_NO_NEW_PRIVS = 38
 _PR_SET_SECCOMP, _SECCOMP_MODE_FILTER = 22, 2
+
+
+def end_with_host() -> None:
+    """Have the kernel kill this process as soon as the thread that started it has ended: code that catches every
+    exception would go on computing for ever otherwise.  (A cell cannot undo it: see the filter below.)"""
+    _libc().prctl(_PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0)
 
 
 def confine(read_only: list[str], read_write: list[str]) -> tuple[bool, str]:
@@ -164,7 +172,7 @@ REFUSED = {
 #: Answered "not implemented", so that the C library does it another way: these two take their flags from memory, where a
 #: filter cannot read them; and every call newer than the ones looked at here.
 _CLONE3, _OPENAT2, _NEWEST = 435, 437, 462
-_OPEN, _IOCTL, _CLONE, _FCNTL, _OPENAT, _PRLIMIT64 = 2, 16, 56, 72, 257, 302
+_OPEN, _IOCTL, _CLONE, _FCNTL, _PRCTL, _OPENAT, _PRLIMIT64 = 2, 16, 56, 72, 157, 257, 302
 #: The requests that Python and the C library make of files: is it a terminal, its size, how much waits, (not)
 #: blocking, (not) closing on exec.
 _IOCTLS = (0x5401, 0x5413, 0x541B, 0x5421, 0x5450, 0x5451)
@@ -203,6 +211,8 @@ def _program() -> list[tuple[int, int, int, int]]:
     prog += call(_CLONE, [arg(0), (any_of, 0, 1, _CLONE_THREAD), (ret, 0, 0, _ALLOW), (ret, 0, 0, refuse)])
     # its own limits only (pid 0: threads read the size of their stack so)
     prog += call(_PRLIMIT64, [arg(0), (equal, 0, 1, 0), (ret, 0, 0, _ALLOW), (ret, 0, 0, refuse)])
+    # it stays bound to the life of its host
+    prog += call(_PRCTL, [arg(0), (equal, 0, 1, _PR_SET_PDEATHSIG), (ret, 0, 0, refuse), (ret, 0, 0, _ALLOW)])
     n = len(_IOCTLS)
     prog += call(_IOCTL, [arg(1), *((equal, n - i, 0, k) for i, k in enumerate(_IOCTLS)), (ret, 0, 0, refuse),
                           (ret, 0, 0, _ALLOW)])

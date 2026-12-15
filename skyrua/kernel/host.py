@@ -237,6 +237,8 @@ class Kernel:
                 last = time.monotonic()
             if stop_reason is not None:
                 answer = ("stop", stop_reason)
+                if interrupted_at is None:  # code that catches this too is not waited for
+                    why, interrupted_at = stop_reason, time.monotonic()
             try:
                 wire.send(self.conn, *answer)
             except OSError:

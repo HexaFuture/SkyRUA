@@ -3,6 +3,8 @@ nothing from it but its messages."""
 
 from __future__ import annotations
 
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -49,7 +51,7 @@ def test_what_a_cell_cannot_do(kernel, tmp_path):
         "limits of others": "libc.prlimit(boss, 7, None, (c.c_uint64 * 2)())", "signals by a file": "libc.fcntl(1, 8, boss)",
         "type into a terminal": "libc.ioctl(0, 0x5412, b'x')", "shared memory": "libc.shmget(0, 4096, 0o1600)",
         "file without a name": "libc.memfd_create(b'x', 0)", "pipe with a name": "libc.mkfifo(b'pipe', 0o600)",
-        "change a mode": "libc.chmod(b'.', 0o777)", "watch a folder": "libc.inotify_init()", "namespace": "libc.unshare(0x10000000)",
+        "outlive its host": "libc.prctl(1, 0, 0, 0, 0)", "change a mode": "libc.chmod(b'.', 0o777)", "watch a folder": "libc.inotify_init()", "namespace": "libc.unshare(0x10000000)",
     })
     assert {name: got for name, got in refused.items() if got != (-1, OPERATION_NOT_PERMITTED)} == {}
     closed = asked(k, {
@@ -221,6 +223,46 @@ def test_the_episode_ends_during_a_call(kernel):
 
     answer = kernel(dispatch).run("try:\n    robot.home()\nexcept Exception:\n    pass\nprint('not reached')")
     assert answer.stopped and answer.error == "EpisodeOver: the episode is over" and answer.output == ""
+
+
+CATCHES_ALL = "while True:\n    try:\n        robot.home()\n    except:\n        pass"
+
+
+def test_the_episode_ends_under_code_that_catches_everything(kernel, monkeypatch):
+    """It is not waited for: RoboDojo's verdict is recorded in the seconds after the end."""
+    monkeypatch.setattr(host_module, "GRACE_S", 1.0)
+
+    def dispatch(name, args, kwargs):
+        raise Stop("the episode is over")
+
+    t0 = time.monotonic()
+    answer = kernel(dispatch).run(CATCHES_ALL)
+    assert answer.stopped and answer.restarted and time.monotonic() - t0 < 10
+
+
+def test_the_process_ends_with_its_host(tmp_path):
+    """Killed in the middle of a cell, the host leaves no process behind that goes on computing."""
+    host = subprocess.Popen([sys.executable, "-c", f"""
+import sys; sys.path.insert(0, {str(Path(__file__).resolve().parents[1])!r})
+from pathlib import Path
+from skyrua.kernel.host import Kernel
+k = Kernel(Path({str(tmp_path / 'workspace')!r}), lambda name, args, kwargs: print(k.proc.pid, flush=True))
+k.run({CATCHES_ALL!r})"""], stdout=subprocess.PIPE, text=True)
+    worker = int(host.stdout.readline())
+    assert alive(worker)
+    host.kill()
+    host.wait()
+    end = time.monotonic() + 5
+    while alive(worker) and time.monotonic() < end:
+        time.sleep(0.05)
+    assert not alive(worker)
+
+
+def alive(pid: int) -> bool:
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] not in "ZX"
+    except OSError:
+        return False
 
 
 def test_a_process_that_ends(kernel):

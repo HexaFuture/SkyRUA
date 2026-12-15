@@ -86,19 +86,23 @@ class Cards:
 
     def __init__(self, allowed: list[int], per_gpu: int):
         self.allowed, self.per_gpu = allowed, per_gpu
-        self._seen: tuple[float, list[dict], dict[tuple[int, int], int]] = (0.0, [], {})
+        self._seen: tuple[float, list[dict], dict[tuple[int, int], int], dict[int, tuple[int, bool]]] = (0.0, [], {}, {})
+        self._mine: set[int] = set()  # the evaluations that were mine at the last look
         self._past: dict[int, list[tuple[float, int]]] = {}  # per GPU: when, and what others took
 
     def look(self, mine: dict[int, int], max_age: float = 10.0) -> list[dict]:
         """Every GPU with its memory, the RoboDojo evaluations on it (``mine``, as process group -> GPU, and others')
-        and how many more it takes.  What was seen up to ``max_age`` seconds ago will do."""
-        if time.time() - self._seen[0] > max_age:
+        and how many more it takes.  What was seen up to ``max_age`` seconds ago will do, unless an evaluation of mine
+        has ended since: it would pass for somebody else's there."""
+        if time.time() - self._seen[0] > max_age or self._mine - set(mine):
             try:
-                self._seen = (time.time(), gpus(), started_evals())
+                seen = gpus()
+                self._seen = (time.time(), seen, started_evals(), {pid: who(pid) for g in seen for pid in g["programs"]})
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 print(f"[board] the GPUs could not be looked at: {type(exc).__name__}: {exc}", flush=True)
-                self._seen = (time.time(), [], {})  # nothing is started on what was not seen
-        now, seen, evals = self._seen
+                self._seen = (time.time(), [], {}, {})  # nothing is started on what was not seen
+        self._mine = set(mine)
+        now, seen, evals, programs_of = self._seen
         out = []
         for g in seen:
             if self.allowed and g["gpu"] not in self.allowed:
@@ -107,7 +111,7 @@ class Cards:
             shown: dict[int, int] = {}  # what each evaluation takes here by now
             programs = 0
             for pid, used in g["programs"].items():
-                group, simulator = who(pid)
+                group, simulator = programs_of[pid]
                 if group in mine or group in others:
                     shown[group] = shown.get(group, 0) + used
                 elif simulator:  # in a container, or started in another way

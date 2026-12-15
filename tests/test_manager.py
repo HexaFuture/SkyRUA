@@ -252,6 +252,9 @@ def test_the_key(visitors, tmp_path):
     assert code == 302 and headers["Location"] == "/?lang=en"  # the key leaves the address, and stays in a cookie
     cookie = headers["Set-Cookie"].split(";")[0]
     assert v.ask("GET", "/api/runs", headers={"Cookie": cookie})[0] == 200
+    for others in ('a/b=1; ', 'x={"a": 1}; ', "foo bar; ", "board_key=old; "):  # cookies do not tell ports apart
+        assert v.ask("GET", "/api/runs", headers={"Cookie": others + cookie})[0] == 200, others
+    assert v.ask("GET", "/api/runs", headers={"Cookie": "board_key=; not_board_key=" + cookie.split("=")[1]})[0] == 403
     assert v.ask("POST", "/api/start", {"task": "nothing"}, headers={"Cookie": cookie, "Origin": "http://elsewhere"})[0] == 403
     assert v.ask("GET", "/s/here_nothing/", headers={"Cookie": cookie})[0] == 404
     assert v.ask("GET", "/static/../manager.py", headers={"Cookie": cookie})[0] == 404
@@ -378,6 +381,26 @@ def test_programs_that_come_and_go(monkeypatch):
     assert card.look({})[0]["slots"] == 0  # it has gone, but may be back any minute
     now += cards.PEAK_S
     assert card.look({})[0]["slots"] == 2
+
+
+def test_an_evaluation_that_has_ended_takes_no_room_twice(monkeypatch):
+    """What was seen a moment ago still shows its process: it must not count as somebody's program for ten minutes."""
+    card, now = cards.Cards([], 1), time.time()
+    monkeypatch.setattr(cards.time, "time", lambda: now)
+    occupied(monkeypatch, {7: 8400}, evals=[7], simulators=[7])
+    assert card.look({7: 0})[0]["slots"] == 0
+    occupied(monkeypatch)  # an episode of mine ends
+    now += 2
+    assert card.look({}, max_age=15.0)[0]["slots"] == 1
+    now += 30
+    occupied(monkeypatch, {9: 8400}, evals=[9], simulators=[9])  # somebody else's comes, and goes
+    assert card.look({})[0]["others_mib"] == cards.EVAL_MIB
+    occupied(monkeypatch)
+    monkeypatch.setattr(cards, "who", lambda pid: (-1, False))
+    now += 2
+    assert card.look({}, max_age=15.0)[0]["others_mib"] == cards.EVAL_MIB
+    now += 20
+    assert card.look({}, max_age=15.0)[0]["slots"] == 1
 
 
 def test_gpus_that_do_not_answer(monkeypatch):
