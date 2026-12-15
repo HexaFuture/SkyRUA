@@ -1,0 +1,9 @@
+# the episodes' records, and logs
+results/
+logs/
+*.log
+# this machine's settings (copied from config/env.example.sh)
+config/env.sh
+__pycache__/
+*.pyc
+.pytest_cache/

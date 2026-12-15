@@ -1,0 +1,13 @@
+# The environment of the board and of the policy server (POLICY_ENV in config/env.sh): Python 3.11
+numpy==1.26.4
+opencv-python-headless==4.11.0.86
+pillow==13.0.0
+# what RoboDojo's policy server (XPolicyLab) imports besides
+PyYAML==6.0.3
+h5py==3.16.0
+websockets==17.3
+msgpack==1.2.3
+msgpack-numpy==0.4.8
+pydantic==2.14.4
+# tests
+pytest==9.1.1

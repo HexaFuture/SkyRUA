@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RoboDojo board</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/common.css">
+<link rel="stylesheet" href="/static/board.css">
+</head>
+<body>
+<header id="top">
+  <a class="button back" href="/" title="/">←&nbsp;<span data-zh="全部对局" data-en="All episodes"></span></a>
+  <nav id="views" role="tablist">
+    <button data-view="work" role="tab" data-zh="写代码" data-en="Write code"></button>
+    <button data-view="task" role="tab" class="one" data-zh="任务说明" data-en="The task"></button>
+    <button data-view="howto" role="tab" data-zh="怎么用" data-en="How to use"></button>
+    <button data-view="prompt" role="tab" data-zh="提示词" data-en="Prompt"></button>
+  </nav>
+  <span id="about" class="muted two cut grow" data-zh="左右是两局，互不影响：一边在动时，可以写另一边的代码" data-en="Two episodes, independent of each other: while one robot moves, write the code for the other"></span>
+  <a id="totwo" class="button one" href="/two/" data-zh="左右双栏" data-en="Two columns"></a>
+  <button id="lang" aria-label="language">EN</button>
+</header>
+
+<main id="columns"></main>
+<section id="guide" hidden></section>
+
+<template id="column">
+<section class="column">
+  <div class="bar" data-ui="bar">
+    <b class="badge two" data-ui="badge"></b>
+    <span class="episode cut" data-ui="episode"><span class="cut" data-ui="taskname"></span><span data-ui="where"></span></span>
+    <button class="open two" data-ui="toread"></button>
+    <span class="steps num" data-ui="steps"></span>
+    <span class="chip" data-ui="phase" role="status">…</span>
+    <button data-ui="next" data-zh="再开一局…" data-en="Next…" hidden></button>
+    <button data-ui="finish"></button>
+    <button class="two" data-ui="change" data-zh="换一局" data-en="Change"></button>
+  </div>
+
+  <div class="work">
+    <p class="goal"><span class="tag" data-zh="目标" data-en="Goal"></span><b data-ui="instruction"></b></p>
+    <section class="stage">
+      <div class="looktools" data-ui="looktools" hidden>
+        <b class="cut grow" data-ui="lookcaption"></b>
+        <button class="small" data-ui="lookfull" data-zh="放到全窗口" data-en="Full window"></button>
+        <button class="small act" data-ui="lookclose" data-zh="回到实时画面" data-en="Live picture"></button>
+      </div>
+      <div class="tools" data-ui="tools">
+        <span class="label cut" data-zh="点图：像素填进代码" data-en="A click types the pixel"></span>
+        <b class="at num" data-ui="at"></b>
+        <span class="grow"></span>
+        <div class="seg cams" data-ui="cams" role="radiogroup">
+          <button data-cam="head" role="radio">head</button>
+          <button data-cam="left_wrist" role="radio">left_wrist</button>
+          <button data-cam="right_wrist" role="radio">right_wrist</button>
+        </div>
+      </div>
+      <div class="view" data-ui="view" aria-label="camera picture: a click types the pixel into the code">
+        <img data-ui="picture" alt="" draggable="false">
+        <div class="lookview" data-ui="lookview" hidden><img data-ui="lookimage" alt="" draggable="false"></div>
+        <span class="cross" data-ui="cross"></span>
+      </div>
+      <div class="below">
+        <button class="thumb" data-ui="thumb1"><img alt="" draggable="false"><span></span></button>
+        <button class="thumb" data-ui="thumb2"><img alt="" draggable="false"><span></span></button>
+        <div class="arms" data-ui="arms"></div>
+      </div>
+      <div class="booting" data-ui="booting" hidden>
+        <h2 data-ui="boottitle"></h2>
+        <p class="num" data-ui="boottime"></p>
+        <p><b data-zh="趁这个时间，先读「任务说明」「怎么用」和「提示词」。" data-en="Meanwhile read the task, “How to use” and “Prompt”."></b></p>
+        <div class="row">
+          <button data-ui="bootstop"></button>
+          <button class="two" data-ui="bootchange" data-zh="换一局" data-en="Change"></button>
+        </div>
+        <pre class="log" data-ui="bootlog"></pre>
+      </div>
+    </section>
+
+    <section class="side">
+      <div class="read" data-ui="read" hidden>
+        <div class="doc" data-ui="readtext"></div>
+        <div class="row">
+          <button class="act" data-ui="readok" data-zh="读完了，写代码 →" data-en="Done, write code →"></button>
+          <span class="grow"></span>
+          <button class="open" data-ui="readhowto" data-zh="怎么用" data-en="How to use"></button>
+          <button class="open" data-ui="readprompt" data-zh="提示词" data-en="Prompt"></button>
+        </div>
+      </div>
+      <div class="write" data-ui="write">
+        <div class="calls" data-ui="calls"></div>
+        <textarea class="code" data-ui="code" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>
+        <div class="row runrow">
+          <span class="hint grow" data-ui="hint" role="status" aria-live="polite"></span>
+          <button class="two" data-ui="tall"></button>
+          <button data-ui="codeclear" data-zh="清空" data-en="Clear"></button>
+          <button class="stop" data-ui="halt"></button>
+          <button class="act run" data-ui="runcode"></button>
+        </div>
+        <ol class="cells" data-ui="cells" aria-label="output"></ol>
+      </div>
+    </section>
+  </div>
+
+  <div class="sheet" data-ui="endsheet" hidden>
+    <div class="card">
+      <div class="verdict" data-ui="verdict"></div>
+      <p class="muted" data-ui="endedby"></p>
+      <pre class="log" data-ui="endlog" hidden></pre>
+      <div class="row ends">
+        <button class="act" data-ui="nextlayout" data-zh="下一个布局" data-en="Next layout"></button>
+        <button data-ui="again" data-zh="这个布局再来一次" data-en="This layout again"></button>
+        <a class="button one" href="/" data-zh="全部对局" data-en="All episodes"></a>
+        <button class="two" data-ui="endchange" data-zh="换一局" data-en="Change"></button>
+        <button data-ui="stay" data-zh="留在这里看" data-en="Stay here"></button>
+      </div>
+      <p class="bad" data-ui="starterror" role="status"></p>
+    </div>
+  </div>
+
+  <div class="sheet" data-ui="choose" hidden>
+    <div class="card chooser">
+      <div class="row"><h2 data-ui="choosetitle"></h2><span class="grow"></span><button data-ui="keep" data-zh="取消" data-en="Cancel"></button></div>
+      <div class="kinds" role="tablist">
+        <button data-ui="kindnew" role="tab" data-zh="开一局新的" data-en="Start a new one"></button>
+        <button data-ui="kindrunning" role="tab"></button>
+      </div>
+      <div data-ui="form"></div>
+      <div data-ui="running" hidden>
+        <div class="offers" data-ui="offers"></div>
+        <p class="muted" data-ui="nooffers" data-zh="没有别的对局在进行。" data-en="No other episode is running."></p>
+      </div>
+    </div>
+  </div>
+</section>
+</template>
+
+<div id="fullsheet" class="sheet" hidden><img id="fullimage" alt=""><button id="fullclose" class="act" data-zh="关闭" data-en="Close"></button></div>
+
+<script src="/static/common.js"></script>
+<script src="/static/start.js"></script>
+<script src="/static/board.js"></script>
+</body>
+</html>

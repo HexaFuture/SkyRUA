@@ -1,0 +1,68 @@
+SkyRUA
+Copyright 2026 Hexafuture Inc.
+
+A web page on which a computer-use agent, or a person, drives RoboDojo's two-arm robot by writing Python.
+Licensed under the Apache License, Version 2.0 (LICENSE).  It builds on these projects:
+
+HexaShell (Apache License 2.0, Copyright 2026 Hexafuture Inc.)
+https://github.com/HexaFuture/HexaShell
+  - the sandboxed Python session (skyrua/kernel), the robot's calls (skyrua/robot), its motions
+    (skyrua/motion), the cameras and the measuring in their pictures (skyrua/vision), the records, the
+    policy for RoboDojo (skyrua/xpl, xpolicylab/SkyRUA) and most of the prompt (prompts/01_rules.md to
+    prompts/06_checking.md) are HexaShell's, changed for this page.
+
+RoboDojo (code: MIT License, Copyright (c) 2026 RoboDojo Contributors, see below; assets, the Hugging
+Face dataset RoboDojo-Benchmark/RoboDojo: Apache License 2.0)
+https://github.com/RoboDojo-Benchmark/RoboDojo
+  - skyrua/assets/X5A.urdf is a copy of the ARX X5 robot description in RoboDojo's assets;
+  - skyrua/assets/robot_model.npz holds triangles derived from the ARX X5 meshes in RoboDojo's assets;
+  - skyrua/world.py and skyrua/vision/cameras.py hold numbers from RoboDojo's scene, robot and camera
+    configuration; each names the files they come from;
+  - scripts/robodojo-layout-ids.patch changes RoboDojo's env/seed_manager/seed_manager.py so that
+    ROBODOJO_LAYOUT_IDS selects the layouts of an evaluation;
+  - skyrua/board/runs.py groups the tasks as RoboDojo's scripts/internal/task_inventory.py does;
+  - RoboDojo itself, with its tasks, assets and scoring, is not part of this repository.
+
+XPolicyLab (Apache License 2.0)
+https://github.com/XPolicyLab/XPolicyLab
+  - xpolicylab/SkyRUA follows the layout of XPolicyLab's policy folders.  XPolicyLab itself is not part
+    of this repository.
+
+PyRUA-Lean (Apache License 2.0, Copyright 2026 PyRUA-Lean Contributors)
+Several facts about the simulator and several ideas were first worked out there:
+  - facts about the simulator: the poses of the arm bases, the joint ranges the arms reach, the grasp
+    point's and the fingertips' place along link6, the width of what a squeezing gripper holds, the
+    mounts of the cameras and their focal lengths;
+  - numbers of the motions: at most 0.15 rad per joint and action, up to 8 actions to settle, arrival
+    within 1 cm and 5 degrees, near misses accepted within 2 cm and 8 degrees, lifting before swinging
+    home;
+  - ideas: working the robot by Python cells against a robot object, and leaving the robot's own pixels
+    out of what is measured;
+  - advice in the prompt: coming down onto an upright object from above for a side grasp with a level
+    hand, that a bumped container moves, changing arms or tilting the hand where one arm does not reach.
+
+
+------------------------------------------------------------------------------------------------------
+RoboDojo's licence, for what is taken from its code:
+
+MIT License
+
+Copyright (c) 2026 RoboDojo Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

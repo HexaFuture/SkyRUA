@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RoboDojo board</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/common.css">
+<link rel="stylesheet" href="/static/lobby.css">
+</head>
+<body>
+<header id="top">
+  <h1 data-zh="RoboDojo 执行看板" data-en="RoboDojo board">RoboDojo board</h1>
+  <nav id="views" role="tablist">
+    <button data-view="work" role="tab" data-zh="选任务开局" data-en="Start a task"></button>
+    <button data-view="howto" role="tab" data-zh="怎么用" data-en="How to use"></button>
+    <button data-view="prompt" role="tab" data-zh="提示词" data-en="Prompt"></button>
+  </nav>
+  <span class="grow"></span>
+  <div id="machines"></div>
+  <button id="lang" aria-label="language">EN</button>
+</header>
+
+<main id="main">
+  <ol id="steps">
+    <li data-zh="先看上面的「怎么用」和「提示词」" data-en="Read “How to use” and “Prompt”"></li>
+    <li data-zh="选任务，读右边的「任务说明」" data-en="Choose a task, read it on the right"></li>
+    <li data-zh="点「开始」，等 1~3 分钟" data-en="Start, wait 1 to 3 minutes"></li>
+    <li data-zh="点「进入」，看图写代码" data-en="Open, look, write code"></li>
+  </ol>
+  <section id="new"><div id="start"></div></section>
+
+  <section id="side">
+    <nav id="sides" role="tablist">
+      <button data-side="task" role="tab" data-zh="任务说明" data-en="The task"></button>
+      <button data-side="runs" role="tab"></button>
+    </nav>
+    <div id="task">
+      <div class="row"><h2 id="taskname"></h2><span class="grow"></span><b id="tasksteps" class="muted"></b></div>
+      <p id="taskline"></p>
+      <div id="tasktext" class="doc"></div>
+    </div>
+    <div id="runs">
+      <div class="row head"><b id="livecount" class="cut grow"></b><a id="two" class="button" href="/two/" data-zh="左右双栏操控" data-en="Two side by side"></a></div>
+      <div id="live"></div>
+      <p id="nolive" class="muted" data-zh="还没有对局。在左边选一个任务，点「开始」；启动仿真要 1~3 分钟。" data-en="No episode yet. Choose a task on the left and press Start; a simulator takes 1 to 3 minutes to come up."></p>
+      <h3 id="endedhead" data-zh="最近结束" data-en="Ended"></h3>
+      <table id="ended"><tbody></tbody></table>
+    </div>
+  </section>
+</main>
+<section id="guide" hidden></section>
+
+<div id="gpusheet" class="sheet" hidden>
+  <div class="card wide">
+    <div class="row"><h2 data-zh="各机器的显卡" data-en="The machines' GPUs"></h2><span class="grow"></span>
+      <button id="gpuok" class="act" data-zh="关闭" data-en="Close"></button></div>
+    <div id="gpus"></div>
+    <p id="gpurule" class="muted"></p>
+  </div>
+</div>
+<script src="/static/common.js"></script>
+<script src="/static/start.js"></script>
+<script src="/static/lobby.js"></script>
+</body>
+</html>

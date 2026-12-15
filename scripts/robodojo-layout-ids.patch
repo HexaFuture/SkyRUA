@@ -1,0 +1,22 @@
+diff --git a/env/seed_manager/seed_manager.py b/env/seed_manager/seed_manager.py
+--- a/env/seed_manager/seed_manager.py
++++ b/env/seed_manager/seed_manager.py
+@@ -56,6 +56,18 @@ class SeedManager:
+             )
+         else:
+             self.seed_list = all_layout_ids
++        # ROBODOJO_LAYOUT_IDS="7,3" evaluates exactly these layouts, in this order
++        only = os.environ.get("ROBODOJO_LAYOUT_IDS", "").strip()
++        if only:
++            wanted = [int(s) for s in only.split(",") if s.strip()]
++            missing = [s for s in wanted if s not in all_layout_ids]
++            if missing:
++                raise ValueError(
++                    f"ROBODOJO_LAYOUT_IDS {missing}: {self.task_name} seed {self.eval_seed} "
++                    f"has layouts 0..{len(all_layout_ids) - 1}"
++                )
++            self.seed_list = [s for s in wanted if s in self.seed_list]
++            print(f"[SeedManager] ROBODOJO_LAYOUT_IDS: layouts {self.seed_list}")
+         self.st_idx = 0
+         self.ed_idx = len(self.seed_list)
+ 

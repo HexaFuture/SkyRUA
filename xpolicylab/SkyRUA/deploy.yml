@@ -1,0 +1,23 @@
+# SkyRUA's settings for a RoboDojo run.  The first block is XPolicyLab's own.  idle_limit_s and result_dir can be
+# overridden by the environment variables SKYRUA_IDLE_LIMIT_S and SKYRUA_RESULT_DIR; the board's manager sets both, and
+# SKYRUA_BOARD_DIR and SKYRUA_STEP_LIMIT.
+policy_name: SkyRUA
+protocol: ws
+host: localhost
+port: null
+bench_name: null
+task_name: null
+ckpt_name: null
+env_cfg_type: null
+seed: null
+action_type: joint
+gpu_id: null
+eval_batch: false
+
+# an episode in which no code runs for this long ends by itself and frees the GPU (seconds)
+idle_limit_s: 3600
+# get_action answers "wait" after poll_s seconds without an action (deploy.py asks again)
+poll_s: 20.0
+# on_trial_end waits at most this long for the episode's record (below the client's 120 s timeout)
+wrap_up_s: 30.0
+result_dir: results

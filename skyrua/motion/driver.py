@@ -1,0 +1,1140 @@
+"""Turns motion requests into RoboDojo actions, one at a time, and judges what happened.
+
+Every action carries joint targets for both arms and both grippers.  The arm that is not moving
+holds its last joint target; each gripper keeps receiving the last opening asked for (so a
+closed gripper keeps squeezing what it holds).  RoboDojo moves a gripper at most a fifth of its
+range per action, and reports the opening it applied (not the fingers' real position).
+
+The rig (:mod:`.rig`) says where the arms stand, where the table is and how the gripper's reading
+relates to the fingers.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import replace
+from typing import Callable, Protocol
+
+import numpy as np
+
+from ..geometry import angle_between, homogeneous, wrap_deg
+from ..robot.results import Grip, Homing, Move, PlannedGrip
+from ..state import ArmReading, Snapshot
+from ..world import ARMS
+from . import ik
+from .chain import arm_chain, arm_gap, link_points, slide
+from .pose import angles_of, finger_flip, rotation_of
+from .rig import ROBODOJO, Rig
+
+#: After the last waypoint: at most this many actions until every joint is within SETTLE_TOL.
+SETTLE_ACTIONS = 8
+SETTLE_TOL = 0.01
+#: A move has reached its target within these.
+REACH_M = 0.01
+REACH_DEG = 5.0
+#: The grasp point lagging its command by more than this after settling: something blocks it.
+BLOCK_LAG_M = 0.005
+#: A pose the solver gets this close to is accepted (with a note) when the exact one is out of reach.
+NEAR_MISS_M = 0.02
+NEAR_MISS_DEG = 8.0
+#: Gripper: at most this many actions for one opening change.
+GRIP_ACTIONS = 12
+#: The other arm counts as pushed when one of its links is this far off its own command, and as
+#: right next to an arm when their centre lines come this close.  It counts as pushed only while the
+#: arms' centre lines are less than PUSH_GAP_M apart.
+OTHER_PUSH_M = 0.005
+NEAR_ARM_M = 0.08
+PUSH_GAP_M = 0.20
+#: A BLOCKED note blames the other arm right next to it only when that one is off its own command by
+#: more than NUDGE_M (arms that touch both move).  In a hand-over the arms are always right next to each
+#: other.
+NUDGE_M = 0.0005
+#: Pointing at least this steeply down, yaw and roll turn about nearly the same axis, so results print
+#: the fingers' heading as yaw with roll 0.
+FOLD_PITCH = 80.0
+#: An open, empty gripper may arrive with its fingers half a turn round only when asked to point
+#: about straight down.
+FLIP_PITCH = 85.0
+#: Angles within this of those an arm holds name the orientation it holds (printouts round to whole
+#: degrees), so asking for them keeps that exact orientation.
+SAME_DEG = 0.5
+#: When the straight line fails, path='auto' swings the joints only if the grasp point then stays
+#: within SWING_OFF_M of the line and dips at most SWING_DIP_M below its lower end; a bigger curve
+#: needs path='swing'.
+SWING_OFF_M = 0.03
+SWING_DIP_M = 0.01
+#: A goto that ends BLOCKED by at least this while the arm holds something has pressed what it holds
+#: against something.
+PRESSED_HOLD_M = 0.012
+#: A goto by an arm that holds something says so when the width it holds (see finger_gap) is more than
+#: HELD_SHIFT_M off that when the close caught it, or at the last such note: it slid or turned in the
+#: fingers.  Back within HELD_SHIFT_M of the width at the close it says nothing: it was squeezed, not
+#: moved.
+HELD_SHIFT_M = 0.003
+#: A near miss that tilts a held object by at least this many degrees says so.
+TILT_NOTE_DEG = 3.0
+#: Pointing at least this steeply down, "reachable instead" also tries heights down to REACH_LOWER_M
+#: below the asked one (below the hand too), and lists one before a flatter pitch.
+REACH_LOWER_PITCH = 80.0
+REACH_LOWER_M = 0.25
+#: An open that stops short with the grasp point this close to the table is pressed on the table;
+#: higher up, something beside the fingers holds them.
+NEAR_TABLE_M = 0.03
+#: A goto stops sending the rest of its plan when the arm has stalled against something: its excess
+#: lag (how far the grasp point is behind the command, less the command's own last step) is over
+#: STOP_LAG_M and has grown for 2 actions, and over those 2 actions the grasp point moved less than
+#: STOP_MOVED of the command's travel and less than STOP_MOVED_M (an arm that speeds up or saturates
+#: lags that much too, but keeps moving, then catches up).
+STOP_LAG_M = 0.015
+STOP_MOVED = 0.5
+STOP_MOVED_M = 0.006
+#: Settling ends once no joint moved more than SETTLE_STILL (radians) over 2 actions: the arm stands
+#: against something.
+SETTLE_STILL = 0.001
+#: A goto that ran and ends BLOCKED by more than this (or stopped early) stops the cell, so its next
+#: motions do not run from the wrong place.
+RAISE_LAG_M = 0.025
+#: A descent with the gripper open and empty that ends held up (see HELD_SHARE) by more than
+#: OPEN_RAISE_LAG_M says the fingertips rest on something: a close there pinches an edge.  The next
+#: close is then refused once (see SUSPECT_LAG_MM), and only more than RAISE_LAG_M stops the cell.
+OPEN_RAISE_LAG_M = 0.010
+#: While a goto carries what the arm holds, a reading at or below DROP_READING means it slipped out,
+#: and the rest of the motion is not sent - except in a move's last DESCENT_M of going down (the
+#: commanded grasp point within DESCENT_M of the move's final height), where touching down can look
+#: like a slip.
+DROP_READING = 0.005
+DESCENT_M = 0.02
+#: A hold that caught less than this reads closed fully also while the thing is still held, turned to
+#: its thin side: such a slip note says either may be so.
+THIN_HOLD_M = 0.012
+#: An open while the arm holds something that stops more than RELEASE_SHORT short of its goal, with
+#: the fingers less than FREE_GAP_M wider than the width held, stops the cell: fingers held back
+#: from opening read up to 2 cm wider than they are (as squeezing ones read 2 cm narrower), so
+#: they may still be on what they held, and the lift that follows takes it along.
+FREE_GAP_M = 0.02
+RELEASE_SHORT = 0.15
+#: A target at most CLEAR_RAISE_M too low for the fingertips to clear the table (the only reason
+#: it is out of reach) is raised to the lowest height that clears it, with a note.
+CLEAR_RAISE_M = 0.005
+#: Which way a BLOCKED arm was held: the part of the move it did not make (from where it stopped to its
+#: command) pointing up or down by at least HELD_SHARE of its length (within 60 degrees of vertical) is
+#: "held down" or "held up"; along the move by at least ALONG_SHARE, "held back along its path"; else
+#: "pushed sideways".  An open, empty descent rests on something (see OPEN_RAISE_LAG_M) only when
+#: held up.
+HELD_SHARE = 0.5
+ALONG_SHARE = 0.7
+#: An open, empty descent held up more than OPEN_RAISE_LAG_M short (rounded to the mm, as printed) but
+#: not more than RAISE_LAG_M does not stop the cell: it notes that the fingertips rest on something,
+#: and the next close on that arm, with no move of that arm in between, is not done once and raises
+#: ``Blocked`` (closing again closes).
+#: A close after an open descent on that arm held up SUSPECT_LAG_MM or more says so.
+SUSPECT_LAG_MM = 8
+#: While the fingers sit half a turn from the yaw an empty approach asked for (see FLIP_PITCH), a closed
+#: gripper asked for that yaw again, within ALIAS_DEG, keeps the fingers' heading: the turn would take
+#: what it holds half a turn round.
+ALIAS_DEG = 20.0
+#: Dry runs that go on from an earlier one (Driver.chain_goto, chain_gripper): the steps a planned gripper
+#: change is counted at, and the reading a planned close that is supposed to catch something is given (any
+#: between the rig's closed and jammed readings: holding).
+CHAIN_GRIP_STEPS = 6
+CHAIN_HELD_READING = 0.3
+#: The dry runs a chain can go on from: the latest CHAIN_KEEP, and only until the robot next moves.
+CHAIN_KEEP = 64
+
+
+class EpisodeOver(Exception):
+    """The episode has ended (success, step limit, or stopped from outside)."""
+
+    def __init__(self, verdict: dict | None = None):
+        super().__init__("the episode is over")
+        self.verdict = verdict or {}
+
+
+class MotionError(Exception):
+    """A motion request that cannot be carried out as asked (bad arguments)."""
+
+
+class Link(Protocol):
+    def act(self, action: dict) -> Snapshot: ...
+
+
+def parse_opening(opening) -> float:
+    if isinstance(opening, str):
+        word = opening.strip().lower()
+        if word in ("open", "opened"):
+            return 1.0
+        if word in ("close", "closed", "shut"):
+            return 0.0
+        raise MotionError(f"gripper opening must be 0..1, 'open' or 'close', not {opening!r}")
+    try:
+        value = float(opening)
+    except (TypeError, ValueError):
+        raise MotionError(f"gripper opening must be 0..1, 'open' or 'close', not {opening!r}") from None
+    if not 0.0 <= value <= 1.0:
+        raise MotionError(f"gripper opening must be between 0 (closed) and 1 (open), not {value}")
+    return value
+
+
+def display_angles(rot: np.ndarray) -> tuple[float, float, float]:
+    """Angles for printing: pointing within 10 degrees of vertical, yaw is the fingers' heading and roll 0."""
+    p, y, r = angles_of(rot)
+    if abs(p) >= FOLD_PITCH and r != 0.0:
+        heading = math.degrees(math.atan2(-rot[1, 1], -rot[0, 1]))
+        return (p, round((heading + 180.0) % 360.0 - 180.0, 2), 0.0)
+    return (p, y, r)
+
+
+#: How notes name the way a BLOCKED arm was held (see held_way).
+HELD_WORDS = {"up": "held up from below", "down": "held down from above", "back": "held back along its path",
+              "sideways": "pushed sideways"}
+
+
+def held_way(short, move) -> str:
+    """Which way an arm that ended short of its command was held (see HELD_SHARE), from ``short`` (from
+    where it stopped to its command) and ``move`` (from where it started to its target): 'up' (its
+    command is below where it stopped), 'down', 'back' or 'sideways'; '' when it is not short."""
+    short = np.asarray(short, float)
+    n = float(np.linalg.norm(short))
+    if n < 1e-6:
+        return ""
+    if -short[2] >= HELD_SHARE * n:
+        return "up"
+    if short[2] >= HELD_SHARE * n:
+        return "down"
+    move = np.asarray(move, float)
+    m = float(np.linalg.norm(move))
+    if m > 1e-6 and float(short @ move) >= ALONG_SHARE * n * m:
+        return "back"
+    return "sideways"
+
+
+def tilt_deg(reached: np.ndarray, asked: np.ndarray) -> float:
+    """Degrees by which a held object tilts when the hand turns to ``reached`` instead of ``asked``
+    (turning about the vertical does not tilt it)."""
+    up = float((reached @ asked.T)[2, 2])
+    return math.degrees(math.acos(min(1.0, max(-1.0, up))))
+
+
+class Stall:
+    """Watches one arm's grasp point through a plan, action by action: :meth:`step` says when the arm
+    has stalled against something (see STOP_LAG_M)."""
+
+    def __init__(self, chain, command_q, q):
+        self.chain = chain
+        self.cmd = chain.grasp_pose(command_q)[:3, 3]
+        self.at = chain.grasp_pose(q)[:3, 3]
+        self.excess = [0.0]
+        self.travel: list[tuple[float, float]] = []  # per action: (grasp point moved, command moved)
+        self.lag = 0.0
+        self.short = np.zeros(3)  # from the grasp point to its command, at the last action
+
+    def step(self, command_q, q) -> bool:
+        cmd = self.chain.grasp_pose(command_q)[:3, 3]
+        at = self.chain.grasp_pose(q)[:3, 3]
+        self.short = cmd - at
+        self.lag = float(np.linalg.norm(self.short))
+        own = float(np.linalg.norm(cmd - self.cmd))
+        self.excess.append(self.lag - own)
+        self.travel.append((float(np.linalg.norm(at - self.at)), own))
+        self.cmd, self.at = cmd, at
+        e = self.excess
+        if len(e) < 3 or not (e[-1] > STOP_LAG_M and e[-1] > e[-2] > e[-3]):
+            return False
+        went, asked = (sum(t[i] for t in self.travel[-2:]) for i in (0, 1))
+        return went < STOP_MOVED * asked and went < STOP_MOVED_M
+
+
+class Driver:
+    def __init__(self, link: Link, first: Snapshot, log: Callable[[dict], None] | None = None,
+                 speed: ik.Speed = ik.SPEED, rig: Rig = ROBODOJO):
+        self.link = link
+        self.speed = speed  # how far one action may move (see ik.Speed)
+        self.rig = rig
+        self.now = first
+        arms = rig.arms
+        self.chains = {arm: arm_chain(arm, rig) for arm in arms}
+        self.start_q = {arm: first.arms[arm].joints.copy() for arm in arms}
+        self.start_pose = {arm: slide(first.arms[arm].flange, rig.grasp_reach) for arm in arms}
+        self.command = {arm: first.arms[arm].joints.copy() for arm in arms}
+        self.grip_goal = {arm: float(np.clip(first.arms[arm].gripper, 0.0, 1.0)) for arm in arms}
+        # per arm, the orientation its last motion went to (None: that of the pose it is in): the angles
+        # that name it (those asked for; after a half-turn, the folded ones its note gives), which fill
+        # in the angles a request leaves out, and its exact rotation, which a request that asks for no
+        # other angles keeps.  Folded angles lose the tilt: within 10 degrees of straight down they
+        # name a hand tilted the other way, up to 20 degrees off, unless pointing exactly down.
+        self.asked: dict[str, tuple[float, float, float] | None] = {arm: None for arm in arms}
+        self.aim: dict[str, np.ndarray | None] = {arm: None for arm in arms}
+        # per arm: whether it holds what a close caught (set by a close that stopped on something,
+        # cleared by opening and by a reported slip: a closed, empty gripper pried open by a press
+        # reads like a hold), the lowest gripper reading since its last motion began, and whether its
+        # last motion ended BLOCKED
+        self.grasped = {arm: False for arm in arms}
+        self.grip_low = {arm: float(first.arms[arm].gripper) for arm in arms}
+        self.blocked = {arm: False for arm in arms}
+        # per arm, the width it holds when the close caught it (caught_width), or as the last check for a
+        # shift saw it (held_width)
+        self.caught_width: dict[str, float | None] = {arm: None for arm in arms}
+        self.held_width: dict[str, float | None] = {arm: None for arm in arms}
+        # per arm, its joints after each of the last 3 actions (to see it stand still)
+        self.trail = {arm: [first.arms[arm].joints.copy()] for arm in arms}
+        # per arm: how far (mm) its last move, an open descent, ended held up short when the fingertips
+        # rest on something and the next close is not to be done (see SUSPECT_LAG_MM), and when that
+        # move ended held up SUSPECT_LAG_MM or more (for the note at the close); cleared by its next move
+        self.tips: dict[str, int | None] = {arm: None for arm in arms}
+        self.short: dict[str, int | None] = {arm: None for arm in arms}
+        # per arm, after an empty approach whose fingers turned half a turn: (the yaw asked, the heading)
+        # until it lets go (see ALIAS_DEG)
+        self.alias: dict[str, tuple[float, float] | None] = {arm: None for arm in arms}
+        # whether a refusal offered the other arm as a hand-over in this cell: it is offered only when nothing
+        # else is reachable, at most once per cell, and never when that arm holds something
+        self.offered = False
+        self.actions = 0
+        self.log = log or (lambda event: None)
+        #: where the last reachable dry run would leave its arm: (joints, rotation, angles asked, half-turn
+        #: label, gripper goal) - what a chained dry run after it starts from
+        self.dry_end: tuple | None = None
+        #: chained dry runs: id -> (self.actions when it was made, the driver's state it supposes) - see chain_goto
+        self.chained: dict[int, tuple] = {}
+        self.chain_ids = 0
+
+    def new_cell(self) -> None:
+        """The results so far have been read."""
+        self.offered = False
+
+    # -- low level -------------------------------------------------------------------------------
+    def send(self, joints: dict[str, np.ndarray] | None = None) -> Snapshot:
+        """One action: the joint targets given, the others as last commanded."""
+        joints = joints or {}
+        action = {}
+        for arm in self.rig.arms:
+            if arm in joints:
+                self.command[arm] = np.asarray(joints[arm], float).copy()
+            action[f"{arm}_arm_joint_state"] = [float(v) for v in self.command[arm]]
+            action[f"{arm}_ee_joint_state"] = [float(self.grip_goal[arm])]
+        self.now = self.link.act(action)
+        self.actions += 1
+        for arm in self.rig.arms:
+            self.grip_low[arm] = min(self.grip_low[arm], float(self.now.arms[arm].gripper))
+            self.trail[arm] = [*self.trail[arm][-2:], self.now.arms[arm].joints.copy()]
+        return self.now
+
+    def grasp_pose(self, arm: str) -> np.ndarray:
+        return slide(self.now.arms[arm].flange, self.rig.grasp_reach)
+
+    def squeezing(self, arm: str) -> bool:
+        return self.grip_goal[arm] <= 0.05
+
+    def holding(self, arm: str) -> bool | None:
+        """True: closed on something; False: open, or closed fully; None: the fingers did not close."""
+        if not self.squeezing(arm):
+            return False
+        reading = self.now.arms[arm].gripper
+        if reading >= self.rig.gripper.jammed:
+            return None
+        return reading > self.rig.gripper.closed
+
+    def carrying(self, arm: str) -> bool:
+        """It holds what a close caught, and has neither let go of it nor dropped it since."""
+        return self.grasped[arm] and self.holding(arm) is True
+
+    def home_offset(self, arm: str) -> tuple[float, float]:
+        """(metres, degrees) of the grasp point from its start pose."""
+        pose = self.grasp_pose(arm)
+        start = self.start_pose[arm]
+        return (float(np.linalg.norm(pose[:3, 3] - start[:3, 3])),
+                math.degrees(angle_between(pose[:3, :3], start[:3, :3])))
+
+    # -- goto ------------------------------------------------------------------------------------
+    def goto(self, arm: str, xyz=None, *, by=None, pitch=None, yaw=None, roll=None, grip=None,
+             path: str = "auto", dry_run: bool = False, contact: bool = False, gentle: bool = False) -> Move:
+        """Move one arm's grasp point to ``xyz`` with the given angles (see ``robot.goto``).
+        ``gentle=True`` moves at the end pace all the way (ik.GENTLE) instead of ``self.speed``.
+
+        The plan stops early when the arm stalls against something (see STOP_LAG_M) and when what it
+        carries slips out (see DROP_READING; not in the last DESCENT_M of a descent); such a move, one
+        that ends BLOCKED by more than RAISE_LAG_M, and a release that leaves the fingers on what they
+        held (see FREE_GAP_M) set ``Move.halt``.  A descent with the gripper open and empty held up by
+        more than OPEN_RAISE_LAG_M (but no more than RAISE_LAG_M) does not: the next close on that arm is
+        refused once (see SUSPECT_LAG_MM).  ``contact=True`` (a press, push or insertion meant to meet
+        resistance) turns all of that off and settles for the full SETTLE_ACTIONS.  A target only a
+        little too low for the fingertips to clear the table is raised (see CLEAR_RAISE_M)."""
+        arm = check_arm(arm)
+        if path not in ("auto", "line", "swing"):
+            raise MotionError("path must be 'auto' (straight line, else a joint swing close to it), 'line' "
+                              "or 'swing'")
+        chain = self.chains[arm]
+        speed = ik.GENTLE if gentle else self.speed
+        q_now = self.now.arms[arm].joints.copy()
+        pose_now = self.grasp_pose(arm)
+        # angles left out keep those the arm's last motion was asked for, not where a reach limit or a
+        # contact left the hand; before the first motion and after home(), those of the pose it is in, as
+        # the results print it.  Asking for no other angles keeps the exact orientation: after a half-turn
+        # at pitch 85 the folded angles (85, yaw + 180, 0) are 10 degrees off it.
+        cur = self.asked[arm] if self.asked[arm] is not None else display_angles(pose_now[:3, :3])
+        point = pose_now[:3, 3].copy() if xyz is None else _vec3(xyz, "xyz")
+        if by is not None:
+            point = point + _vec3(by, "by")
+        want = (cur[0] if pitch is None else float(pitch),
+                cur[1] if yaw is None else float(yaw),
+                cur[2] if roll is None else float(roll))
+        goal_grip = None if grip is None else parse_opening(grip)
+        # a closed gripper whose fingers sit half a turn from the yaw an empty approach asked for keeps
+        # their heading when asked for that yaw again (see ALIAS_DEG); roll=0 as well turns them there
+        alias, kept = self.alias[arm], None
+        if (alias is not None and yaw is not None and roll is None and self.squeezing(arm)
+                and (goal_grip is None or goal_grip <= 0.05) and abs(want[0]) >= FLIP_PITCH
+                and abs(wrap_deg(want[1] - alias[0])) <= ALIAS_DEG):
+            kept = want[1]
+            want = (want[0], wrap_deg(alias[1] + want[1] - alias[0]), want[2])
+        if all(abs(wrap_deg(a - b)) <= SAME_DEG for a, b in zip(want, cur)):
+            held = self.aim[arm] if self.aim[arm] is not None else pose_now[:3, :3]
+            target = homogeneous(held, point)
+        else:
+            target = homogeneous(rotation_of(*want), point)
+        table_z = self.rig.table_z
+        if point[2] < table_z + 0.003:
+            return self._refused(arm, point, want, pose_now, [
+                f"z {point[2]:.3f} is at or below the table top ({table_z:.3f}); the grasp point must stay above it"],
+                self._alternatives(arm, point, want, q_now), dry_run=dry_run)
+
+        # equivalent targets: an open, empty gripper may also arrive with its fingers half a turn round
+        opening_after = self.grip_goal[arm] if goal_grip is None else goal_grip
+        flip = opening_after >= 0.9 and roll is None and abs(want[0]) >= FLIP_PITCH
+        (rank, label, goal, sol), found = self._solve(arm, target, q_now, flip)
+        notes = []
+        stuck = _stuck(sol, found)
+        if rank[0] == 2 and stuck is not None and stuck.problems == ["fingertips into the table"]:
+            # a few mm too low for the fingertips to clear the table (see CLEAR_RAISE_M): the lowest
+            # height that clears it, to the mm (from one below the formula's, which rounds up)
+            low = ik.lowest_z(target[:3, :3], self.rig)
+            for mm in range(max(1, math.ceil(1000.0 * (low - point[2]) - 1e-6) - 1), round(1000 * CLEAR_RAISE_M) + 1):
+                higher = target.copy()
+                higher[2, 3] = point[2] + mm / 1000.0
+                best, tried = self._solve(arm, higher, q_now, flip)
+                if best[0][0] < 2:
+                    notes.append(f"z {point[2]:.3f} is too low for the fingertips to clear the table at these angles: "
+                                 f"going to z {higher[2, 3]:.3f}, {mm} mm higher")
+                    point, target = higher[:3, 3].copy(), higher
+                    (rank, label, goal, sol), found = best, tried
+                    break
+        if label:
+            heading = display_angles(goal[:3, :3])[1]
+            notes.append(f"fingers turned half a turn (the same grasp for an empty gripper), so the wrist camera sees "
+                         f"upside down: pass yaw={heading:.0f} from now on - once the gripper closes, "
+                         f"yaw={want[1]:.0f} is taken as yaw={heading:.0f} (with roll=0 too, it turns the wrist "
+                         "half a turn)")
+        if kept is not None:
+            notes.append(f"kept the fingers' heading, yaw {want[1]:.0f}: yaw {kept:.0f} names the same grasp half a "
+                         "turn round, and turning there would take what it holds half a turn round (with roll=0 "
+                         "too, it turns)")
+        if rank[0] == 2:
+            reason = _miss_reason(sol, chain, goal, found)
+            alternatives = self._alternatives(arm, point, want, q_now)
+            return self._refused(arm, point, want, pose_now, [reason], alternatives, dry_run=dry_run)
+        final_pose = chain.grasp_pose(sol.q)
+        if rank[0] == 1:
+            notes.append(f"exact pose out of reach; going to the closest reachable pose "
+                         f"({1000 * sol.pos_err:.0f} mm, {math.degrees(sol.rot_err):.0f}° off)"
+                         + self._tilt_remark(arm, final_pose[:3, :3], goal[:3, :3]))
+
+        plan, why, hint = None, "", " (try path='swing', or a waypoint)"
+        if path in ("auto", "line"):
+            plan, why = ik.line_path(chain, q_now, sol.q, final_pose, speed)
+        if plan is None and path in ("auto", "swing"):
+            swing, swing_why = ik.swing_path(chain, q_now, sol.q)
+            if swing is None:
+                why, hint = (f"{why}, and {swing_why}" if why else swing_why), " (try a waypoint)"
+            else:
+                off, dip = ik.swing_curve(chain, q_now, sol.q)
+                curve = f"up to {100 * off:.0f} cm off the straight line" + (
+                    f" and {100 * dip:.0f} cm below its lower end" if dip >= 0.005 else "")
+                if path == "auto" and (off > SWING_OFF_M or dip > SWING_DIP_M):
+                    return self._refused(arm, point, want, pose_now, [
+                        f"{why}, and a joint swing would carry the grasp point {curve} (it can sweep objects there, "
+                        "or shake loose what it holds): go via a waypoint - each leg a straight line - or pass "
+                        "path='swing' to take that curve"], dry_run=dry_run)
+                if path == "auto":
+                    notes.append(f"{why}; swinging the joints instead (the grasp point moves on a curve, {curve})")
+                elif off >= 0.01 or dip >= 0.005:
+                    notes.append(f"the grasp point moves on a curve, {curve}")
+                plan = swing
+        if plan is None:
+            return self._refused(arm, point, want, pose_now, [why + hint], dry_run=dry_run)
+        closing = goal_grip is not None and goal_grip <= 0.05 and not self.squeezing(arm)
+        actions = ik.actions_for(plan, speed)
+        if dry_run:
+            other = other_arm(arm)
+            theirs = link_points(self.chains[other], self.now.arms[other].joints)
+            if min(arm_gap(link_points(chain, q), theirs) for q in [*actions[::2], sol.q]) < NEAR_ARM_M:
+                notes.append(f"comes right next to the {other} arm on the way (they may touch)")
+            at = final_pose[:3, 3]
+            # where the dry run leaves the arm, for a chained dry run after it (see chain_goto)
+            self.dry_end = (sol.q.copy(), goal[:3, :3].copy(), want, label, goal_grip)
+            return Move(arm=arm, reached=True, moved=False, target=tuple(point), target_angles=want,
+                        at=tuple(at), angles=display_angles(final_pose[:3, :3]), steps=len(actions) + 2,
+                        path=plan.kind, dry_run=True, notes=notes, steps_used=self.now.step)
+
+        start_actions = self.actions
+        # a release on the way (see FREE_GAP_M): the width it holds; a descent with the gripper open and
+        # empty (see OPEN_RAISE_LAG_M)
+        released = (self.held_width[arm] if not contact and self.carrying(arm) and goal_grip is not None
+                    and goal_grip > 0.05 else None)
+        open_descent = (not contact and not self.squeezing(arm) and self.now.arms[arm].gripper >= 0.3
+                        and opening_after > 0.05 and point[2] <= pose_now[2, 3] - DESCENT_M)
+        if goal_grip is not None:
+            self.grip_goal[arm] = goal_grip
+            if goal_grip > 0.05:
+                self.grasped[arm] = False  # opening: it lets go
+        self.asked[arm] = display_angles(goal[:3, :3]) if label else want
+        self.aim[arm] = goal[:3, :3].copy()
+        # the half-turn alias (see ALIAS_DEG): set by an approach whose fingers turned, dropped once the
+        # fingers are sent to the yaw it stands for
+        if label:
+            self.alias[arm] = (want[1], display_angles(goal[:3, :3])[1])
+        elif self.alias[arm] is not None and abs(wrap_deg(want[1] - self.alias[arm][0])) <= ALIAS_DEG:
+            self.alias[arm] = None
+        self.grip_low[arm] = float(self.now.arms[arm].gripper)
+        # what it carries slipping out stops the plan, except in the last DESCENT_M of going down
+        # (touching down can look like a slip) and in a move meant to meet resistance
+        carry = not contact and self.carrying(arm)
+        watch_slip = carry and point[2] >= pose_now[2, 3] - DESCENT_M
+        watch_above = final_pose[2, 3] + DESCENT_M
+        stall = None if contact else Stall(chain, self.command[arm], q_now)
+        stop, sent = "", 0
+        for q in actions:
+            self.send({arm: q})
+            sent += 1
+            # (on the last action there is nothing left to stop: the settle and _dropped tell)
+            if (carry and self.now.arms[arm].gripper <= DROP_READING and sent < len(actions)
+                    and (watch_slip or chain.grasp_pose(q)[2, 3] > watch_above)):
+                stop = "slip"
+            elif stall is not None and stall.step(q, self.now.arms[arm].joints) and sent < len(actions):
+                stop = "stall"
+            if stop:
+                break
+        if stop:
+            # hold where it is, so that it stops pushing into what holds it
+            final_q = self.now.arms[arm].joints.copy()
+            self.command[arm] = final_q.copy()
+        else:
+            final_q = actions[-1] if actions else sol.q
+        self._settle({arm: final_q}, grip_arms=[arm] if goal_grip is not None else [], still=not contact)
+        if closing:
+            # closed on the way: a grasp when the fingers stopped on something, not when they shut and
+            # were then pried apart (pressing down with closed fingers)
+            self.grasped[arm] = self.holding(arm) is True and self.grip_low[arm] > self.rig.gripper.closed
+            if self.grasped[arm]:
+                self._caught(arm)
+        dropped = self._dropped(arm)
+        if dropped:
+            notes.insert(0, (f"stopped after {sent} of {len(actions)} actions: the gripper closed fully - "
+                             + self._gone(arm)) if stop == "slip" else dropped)
+        elif stop == "slip":
+            # the fingers shut, then opened a little again: it may still be held
+            notes.insert(0, f"stopped after {sent} of {len(actions)} actions: the gripper closed almost fully, as "
+                         "if what it held slipped, then opened a little again - it may still hold it, loosely: look")
+        reading = self.now.arms[arm]
+        pose = slide(reading.flange, self.rig.grasp_reach)
+        err_m = float(np.linalg.norm(pose[:3, 3] - target[:3, 3]))
+        err_deg = math.degrees(min(angle_between(pose[:3, :3], target[:3, :3]),
+                                   angle_between(pose[:3, :3], finger_flip(target[:3, :3]))))
+        # how far behind its command the grasp point ended (when it stalled: when it stopped), and which way
+        short = chain.grasp_pose(final_q)[:3, 3] - pose[:3, 3]
+        if stop == "stall" and stall.lag > float(np.linalg.norm(short)):
+            short = stall.short
+        lag = float(np.linalg.norm(short))
+        lag_mm = round(1000 * lag)  # as the notes print it
+        blocked = lag > BLOCK_LAG_M
+        self.blocked[arm] = blocked
+        way = held_way(short, point - pose_now[:3, 3]) if blocked else ""
+        joints = {a: self.now.arms[a].joints for a in self.rig.arms}
+        # an open, empty descent held up on something (see HELD_SHARE, OPEN_RAISE_LAG_M)
+        held_up = open_descent and way == "up" and not pushes_other(self.chains, arm, joints, self.command)
+        resting = held_up and lag_mm > round(1000 * OPEN_RAISE_LAG_M)
+        raised = blocked and not contact and (stop == "stall" or lag_mm > round(1000 * RAISE_LAG_M))
+        if blocked:
+            head = (f"stopped after {sent} of {len(actions)} actions, {lag_mm} mm behind its command"
+                    if stop == "stall" else None)
+            notes.append(blocked_note(self.chains, arm, joints, self.command, lag, head=head, way=way))
+            if lag >= PRESSED_HOLD_M and self.carrying(arm) and not pushes_other(self.chains, arm, joints,
+                                                                                  self.command):
+                # not when it pushes the other arm: the hands touch
+                notes.append("what it holds rests on something below it: opening here leaves it there - look whether "
+                             "that is where it should go" if way == "up" else
+                             "what it holds is pressed against something")
+            if (self.squeezing(arm) and self.holding(arm) is False and way in ("down", "back")
+                    and point[2] >= pose_now[2, 3] + 0.01):
+                notes.append("the gripper is closed fully and the lift was held down: the fingers are probably hooked "
+                             "under an edge, not holding anything - open, back out, and grip shallower")
+            if resting:
+                notes.append("the open fingertips rest on something" + (
+                    "" if raised else " (the next close here is refused once; closing again closes)"))
+        shifted = "" if dropped else self._shifted(arm)
+        if shifted:
+            notes.append(shifted)
+        caught = (released is not None and reading.gripper < goal_grip - RELEASE_SHORT
+                  and self.rig.gripper.gap(reading.gripper, False) < released + FREE_GAP_M)
+        if caught:
+            notes.append(short_open_note(reading.gripper, pose[2, 3] <= self.rig.table_z + NEAR_TABLE_M, caught=True))
+        halt = ""
+        if not contact:
+            if stop == "slip" or (dropped and watch_slip and reading.gripper <= DROP_READING):
+                halt = "Dropped"  # a slip stop always: the rest of the motion was not sent
+            elif raised or caught:
+                halt = "Blocked"
+        # for the next close on this arm (see SUSPECT_LAG_MM): refused once after a rest that did not stop
+        # the cell, and said to be suspect after a stop held up that far
+        self.tips[arm] = lag_mm if resting and not halt else None
+        self.short[arm] = lag_mm if held_up and lag_mm >= SUSPECT_LAG_MM else None
+        move = Move(arm=arm, reached=err_m <= REACH_M and err_deg <= REACH_DEG, moved=True,
+                    target=tuple(round(float(v), 4) for v in point), target_angles=want,
+                    at=tuple(round(float(v), 4) for v in pose[:3, 3]), angles=display_angles(pose[:3, :3]),
+                    err_mm=1000 * err_m, err_deg=err_deg, steps=self.actions - start_actions,
+                    path=plan.kind, blocked=blocked, dropped=bool(dropped), lag_mm=1000 * lag,
+                    skipped=len(actions) - sent, halt=halt, notes=notes, steps_used=self.now.step)
+        self.log({"kind": "goto", "arm": arm, "target": list(map(float, point)), "angles": list(want),
+                  "steps": move.steps, "err_mm": round(move.err_mm, 1), "err_deg": round(err_deg, 1),
+                  "lag_mm": round(1000 * lag, 1), **({"held": way} if way else {}), "path": plan.kind,
+                  "planned": len(actions), **({"kept_yaw": kept} if kept is not None else {}),
+                  **({"dropped": True} if dropped else {}), **({"stopped": stop, "sent": sent} if stop else {}),
+                  **({"contact": True} if contact else {}), **({"halt": halt} if halt else {})})
+        return move
+
+    # -- dry runs, which may go on from an earlier one ------------------------------------------------
+    def chain_goto(self, arm: str, after: int | None = None, **spec) -> Move:
+        """A dry run of goto(arm, **spec) - from where the robot is (``after`` None), or from where the dry run
+        or planned gripper change ``after`` (its ``chain``) leaves it, as though that had run: after a planned
+        close it carries what that is supposed to catch.  Nothing moves, no step is used and the driver's state
+        is as before.  A reachable one gets a ``chain`` of its own, for the next one to go on from."""
+        real = self._chain_state()
+        outer = self.log
+        try:
+            if after is not None:
+                self._chain_put(after)
+                self.log = lambda event: outer({**event, "after": after})
+            self.dry_end = None
+            move = self.goto(arm, **dict(spec, dry_run=True))
+            if move.reached and self.dry_end is not None:
+                self._imagine_move(check_arm(arm), *self.dry_end)
+                move.chain = self._chain_keep()
+            move.after = after is not None
+        finally:
+            self._chain_restore(real)
+        return move
+
+    def chain_gripper(self, arm: str, opening, after: int | None = None) -> PlannedGrip:
+        """A gripper change planned from where the robot is or from the dry run ``after`` leaves it (see
+        chain_goto): a close is supposed to catch what is between the fingers, so the dry runs after it carry
+        it.  Nothing moves."""
+        arm = check_arm(arm)
+        goal = parse_opening(opening)
+        real = self._chain_state()
+        try:
+            if after is not None:
+                self._chain_put(after)
+            grip = self._imagine_grip(arm, goal)
+            grip.chain = self._chain_keep()
+            grip.after = after is not None
+        finally:
+            self._chain_restore(real)
+        self.log({"kind": "gripper_planned", "arm": arm, "goal": goal, **({"after": after} if after is not None else {})})
+        return grip
+
+    def _chain_state(self) -> tuple:
+        return (self.now, dict(self.asked), dict(self.aim), dict(self.alias), dict(self.grip_goal), dict(self.grasped),
+                self.offered, self.log, self.dry_end)
+
+    def _chain_restore(self, state: tuple) -> None:
+        (self.now, self.asked, self.aim, self.alias, self.grip_goal, self.grasped, self.offered, self.log,
+         self.dry_end) = state
+
+    def _chain_keep(self) -> int:
+        """Keep the state the dry run just made supposes; its id.  Those made before the robot last moved go."""
+        for key in [k for k, (actions, _) in self.chained.items() if actions != self.actions]:
+            del self.chained[key]
+        while len(self.chained) >= CHAIN_KEEP:
+            del self.chained[next(iter(self.chained))]
+        self.chain_ids += 1
+        self.chained[self.chain_ids] = (self.actions, self._chain_state()[:-2])
+        return self.chain_ids
+
+    def _chain_put(self, after: int) -> None:
+        """Make the state dry run ``after`` supposes the driver's (copies: one dry run may start several)."""
+        kept = self.chained.get(after)
+        if kept is None or kept[0] != self.actions:
+            raise MotionError("the robot has moved since that dry run (or it is too old): check again from where "
+                              "it is now" if kept is not None or 0 < after <= self.chain_ids else
+                              "dry_run takes True or the result of an earlier dry run")
+        (self.now, asked, aim, alias, grip_goal, grasped, self.offered) = kept[1]
+        self.asked, self.aim, self.alias = dict(asked), dict(aim), dict(alias)
+        self.grip_goal, self.grasped = dict(grip_goal), dict(grasped)
+
+    def _imagine_at(self, arm: str, q, reading: float) -> None:
+        """Put ``arm`` at joints ``q`` with that gripper reading in ``self.now`` (a chained dry run only)."""
+        q = np.asarray(q, float).copy()
+        reading_now = ArmReading(joints=q, flange=self.chains[arm].flange(q), gripper=float(reading))
+        self.now = replace(self.now, arms={**self.now.arms, arm: reading_now})
+
+    def _imagine_move(self, arm: str, q, rot, want, label, goal_grip) -> None:
+        """The state a goto would leave (see goto's bookkeeping after its motion), supposing it runs as planned."""
+        reading = float(self.now.arms[arm].gripper)
+        closing = goal_grip is not None and goal_grip <= 0.05 and not self.squeezing(arm)
+        if goal_grip is not None:
+            self.grip_goal[arm] = goal_grip
+            if goal_grip > 0.05:
+                self.grasped[arm] = False
+                reading = goal_grip
+        self.asked[arm] = display_angles(rot) if label else want
+        self.aim[arm] = np.asarray(rot).copy()
+        if label:
+            self.alias[arm] = (want[1], display_angles(rot)[1])
+        elif self.alias[arm] is not None and abs(wrap_deg(want[1] - self.alias[arm][0])) <= ALIAS_DEG:
+            self.alias[arm] = None
+        self._imagine_at(arm, q, reading)
+        if closing:
+            self._imagine_close(arm)
+
+    def _imagine_close(self, arm: str) -> None:
+        """A close supposed to catch what is between the fingers (a chained dry run only)."""
+        self.grip_goal[arm] = 0.0
+        self._imagine_at(arm, self.now.arms[arm].joints, CHAIN_HELD_READING)
+        self.grasped[arm] = True
+
+    def _imagine_grip(self, arm: str, goal: float) -> PlannedGrip:
+        if goal <= 0.05:
+            if not self.squeezing(arm):
+                self._imagine_close(arm)
+            return PlannedGrip(arm=arm, opening=goal, steps=CHAIN_GRIP_STEPS)
+        self.grip_goal[arm] = goal
+        self.grasped[arm] = False
+        self._imagine_at(arm, self.now.arms[arm].joints, goal)
+        return PlannedGrip(arm=arm, opening=goal, steps=CHAIN_GRIP_STEPS)
+
+    def _solve(self, arm: str, target: np.ndarray, q_now, flip: bool):
+        """The best solution for ``target`` - with ``flip``, also for it with the fingers half a turn
+        round - as ((rank, travel), label, goal, solution), and every solution found.  Rank 0: reached
+        and clear, 1: a clear near miss (see NEAR_MISS_M), 2: neither."""
+        options = [("", target)]
+        if flip:
+            flipped = target.copy()
+            flipped[:3, :3] = finger_flip(target[:3, :3])
+            options.append(("half a turn", flipped))
+        best, found = None, []
+        for label, goal in options:
+            sol, tried = ik.solve(self.chains[arm], goal, q_now, extra_seeds=[self.start_q[arm]])
+            found += tried
+            near = sol.clear and sol.pos_err <= NEAR_MISS_M and sol.rot_err <= math.radians(NEAR_MISS_DEG)
+            rank = (0 if sol.reached and sol.clear else 1 if near else 2, ik.travel(q_now, sol.q))
+            if best is None or rank < best[0]:
+                best = (rank, label, goal, sol)
+        return best, found
+
+    def _caught(self, arm: str) -> None:
+        """A close caught something: remember how wide."""
+        self.held_width[arm] = self.caught_width[arm] = self.rig.gripper.gap(self.now.arms[arm].gripper, True)
+
+    def _shifted(self, arm: str) -> str:
+        """A note when the width the arm holds is more than HELD_SHIFT_M off that at the close that caught
+        it, or at the last check that saw such a change: what it holds has slid or turned in the fingers -
+        unless it is back within HELD_SHIFT_M of the width at the close (it was squeezed, not moved)."""
+        was = self.held_width[arm]
+        if was is None or not self.carrying(arm):
+            return ""
+        now = self.rig.gripper.gap(self.now.arms[arm].gripper, True)
+        if abs(now - was) <= HELD_SHIFT_M:
+            return ""
+        self.held_width[arm] = now
+        if abs(now - self.caught_width[arm]) <= HELD_SHIFT_M:
+            return ""
+        return (f"what it holds has shifted in the fingers (grip {100 * was:.1f} cm wide, now {100 * now:.1f} cm)"
+                " - where how it sits matters (an insertion, a stack, a hook), look first")
+
+    def _dropped(self, arm: str) -> str:
+        """A note when what a close caught has slipped out (the gripper has closed fully since)."""
+        if self.grasped[arm] and self.squeezing(arm) and self.now.arms[arm].gripper <= self.rig.gripper.closed:
+            self.grasped[arm] = False
+            return "the gripper closed fully on the way: " + self._gone(arm, " - look where it fell")
+        return ""
+
+    def _gone(self, arm: str, then: str = "") -> str:
+        """What a gripper that closed fully on a hold says about it (see THIN_HOLD_M)."""
+        width = self.caught_width[arm]
+        if width is not None and width < THIN_HOLD_M:
+            return (f"what it held has slipped out, or is still held by its thin side (a hold caught "
+                    f"~{100 * width:.1f} cm wide reads the same both ways) - look before opening or gripping again")
+        return "what it held has slipped out" + then
+
+    def _tilt_remark(self, arm: str, reached: np.ndarray, asked: np.ndarray) -> str:
+        """'; it tilts what it holds by N°' when the arm carries something and the hand turned by
+        ``reached`` instead of ``asked`` tilts it by TILT_NOTE_DEG or more."""
+        if not self.carrying(arm):
+            return ""
+        tilt = tilt_deg(reached, asked)
+        return f"; it tilts what it holds by {tilt:.0f}°" if tilt >= TILT_NOTE_DEG else ""
+
+    def _refused(self, arm, point, want, pose_now, notes, alternatives=(), dry_run=False) -> Move:
+        move = Move(arm=arm, reached=False, moved=False, target=tuple(float(v) for v in point),
+                    target_angles=tuple(want), at=tuple(float(v) for v in pose_now[:3, 3]),
+                    angles=display_angles(pose_now[:3, :3]), dry_run=dry_run, notes=list(notes),
+                    alternatives=list(alternatives), steps_used=self.now.step)
+        self.log({"kind": "goto_refused", "arm": arm, "target": list(map(float, point)), "angles": list(want),
+                  "notes": list(notes), "dry_run": bool(dry_run)})
+        return move
+
+    def _alternatives(self, arm: str, point, want, q_now) -> list[str]:
+        """Nearby poses that are reachable: a flatter pitch at the same point, another yaw, another height."""
+        chain = self.chains[arm]
+        out = []
+        pitch, yaw, roll = want
+        low = ik.lowest_z(rotation_of(*want), self.rig)
+        lowest = None  # too low for these angles: then the lowest height that works comes first
+        for z in (low, low + 0.002, low + 0.005, low + 0.01) if point[2] < low else ():
+            sol, _ = ik.solve(chain, homogeneous(rotation_of(*want), [point[0], point[1], z]), q_now)
+            if sol.reached and sol.clear:
+                lowest = f"z {z:.3f} (the lowest the fingertips clear the table at these angles)"
+                out.append(lowest)
+                break
+        # another height (text, whether it goes last): pointing steeply down, one that keeps the pitch
+        # comes before a flatter pitch; while holding, a lower one comes last
+        heights = [] if lowest else self._heights(arm, point, want, q_now)
+        if pitch >= REACH_LOWER_PITCH:
+            out += [text for text, last in heights if not last]
+            heights = [(text, last) for text, last in heights if last]
+        for p in (60.0, 45.0, 30.0, 0.0):
+            if p < pitch - 5.0:
+                sol, _ = ik.solve(chain, homogeneous(rotation_of(p, yaw, roll), point), q_now)
+                if sol.reached and sol.clear:
+                    out.append(f"pitch {p:.0f} at the same point")
+                    break
+        # another yaw at the same point and pitch
+        for turn in (90.0, -90.0, 45.0, -45.0, 180.0):
+            other_yaw = (yaw + turn + 180.0) % 360.0 - 180.0
+            sol, _ = ik.solve(chain, homogeneous(rotation_of(pitch, other_yaw, roll), point), q_now)
+            if sol.reached and sol.clear:
+                out.append(f"yaw {other_yaw:.0f} at the same point and pitch")
+                break
+        out += [text for text, last in heights if not last]
+        other = "right" if arm == "left" else "left"
+        sol, _ = ik.solve(self.chains[other], homogeneous(rotation_of(*want), point), self.now.arms[other].joints)
+        # holding, the other arm gets there only by a hand-over, offered only when nothing else is
+        # reachable; it says what it costs
+        hand_over = sol.reached and sol.clear and self.carrying(arm)
+        if sol.reached and sol.clear and not hand_over:
+            out.append(f"the {other} arm reaches this exact pose")
+        out += [text for text, last in heights if last]
+        # (not to a hand that holds something)
+        if hand_over and not out and not self.offered and not self.carrying(other):
+            self.offered = True
+            out.append(f"only the {other} arm reaches this pose: hand it over, or set it down where that arm reaches "
+                       "it and grip it with that arm")
+        if not out:
+            out.append("nothing close: move the object nearer (push or hand it over) or use the other arm")
+        return out
+
+    def _heights(self, arm: str, point, want, q_now) -> list[tuple[str, bool]]:
+        """Other heights at the same x, y and angles that goto lands on, as (text, whether it goes last).
+
+        On the way up, the highest it reaches below the target - not below the hand, except pointing
+        steeply down with nothing held, where the top-down reach can end far lower.  Otherwise the
+        nearest lower one, else the nearest higher one; while holding, both, the lower last (it drives
+        what is held into whatever is below)."""
+        holding = self.carrying(arm)
+        now_z = float(self.grasp_pose(arm)[2, 3])
+        rising = point[2] > now_z + 0.01
+        steep = want[0] >= REACH_LOWER_PITCH
+        floor = max(ik.lowest_z(rotation_of(*want), self.rig), self.rig.table_z + 0.015)
+        if rising and (holding or not steep):
+            floor = max(floor, now_z + 0.01)
+        down = [-0.02, -0.04, -0.06, -0.10] if rising else [-0.03, -0.06, -0.10]
+        if steep:
+            down += [d for d in (-0.15, -0.20, -REACH_LOWER_M) if d < down[-1]]
+        lower = self._height(arm, point, want, q_now, [d for d in down if point[2] + d >= floor])
+        if rising:
+            if lower is None:
+                return []
+            z, remark = lower
+            return [(f"z {z:.3f} (same x, y and angles: about as high as it reaches there{remark})", False)]
+        out = []
+        if lower is not None:
+            z, remark = lower
+            goes = f"; what it holds goes {100 * (point[2] - z):.0f} cm lower" if holding else ""
+            out.append((f"z {z:.3f} (same x, y and angles{goes}{remark})", holding))
+            if not holding:
+                return out
+        higher = self._height(arm, point, want, q_now, [0.03, 0.06])
+        if higher is not None:
+            z, remark = higher
+            out.insert(0, (f"z {z:.3f} (same x, y and angles{remark})", False))
+        return out
+
+    def _height(self, arm: str, point, want, q_now, offsets) -> tuple[float, str] | None:
+        """The first height along ``offsets`` (from the point's, nearest first) that goto lands on, moved
+        by halving to within 3 mm of the nearest such height, and the remark on how it tilts what the arm
+        holds."""
+        rot = rotation_of(*want)
+
+        def lands(z):
+            return self._lands(arm, homogeneous(rot, [point[0], point[1], z]), q_now)
+
+        refused = float(point[2])
+        for dz in offsets:
+            z = float(point[2]) + dz
+            sol = lands(z)
+            if sol is None:
+                refused = z
+                continue
+            while abs(z - refused) > 0.003:
+                mid = (z + refused) / 2.0
+                found = lands(mid)
+                if found is None:
+                    refused = mid
+                else:
+                    z, sol = mid, found
+            # printed to the mm, rounded away from the side that was refused
+            z = math.floor(z * 1000.0) / 1000.0 if refused > z else math.ceil(z * 1000.0) / 1000.0
+            return z, self._tilt_remark(arm, self.chains[arm].grasp_pose(sol.q)[:3, :3], rot)
+        return None
+
+    def _lands(self, arm: str, pose: np.ndarray, q_now) -> ik.Solution | None:
+        """The solution goto would move to for ``pose`` when it lands well within REACH_M and REACH_DEG
+        of it (exactly, or a near miss it still reports as reached once the arm has settled), else None."""
+        sol, _ = ik.solve(self.chains[arm], pose, q_now, extra_seeds=[self.start_q[arm]])
+        if sol.clear and sol.pos_err <= 0.8 * REACH_M and sol.rot_err <= math.radians(0.8 * REACH_DEG):
+            return sol
+        return None
+
+    def _settle(self, finals: dict[str, np.ndarray], grip_arms=(), still: bool = True) -> None:
+        """Hold the final joint targets until the arms (and any changing gripper) have arrived, or, with
+        ``still``, stand still against something (see SETTLE_STILL)."""
+        history = {arm: [self.now.arms[arm].gripper] for arm in grip_arms}
+        for i in range(SETTLE_ACTIONS + 4):
+            joints_done = all(float(np.max(np.abs(self.now.arms[a].joints - q))) < SETTLE_TOL
+                              for a, q in finals.items())
+            stuck = still and all(len(self.trail[a]) == 3 and
+                                  float(np.max(np.abs(self.trail[a][-1] - self.trail[a][0]))) < SETTLE_STILL
+                                  for a in finals)
+            grip_done = all(_grip_still(history[a], self.grip_goal[a]) for a in grip_arms)
+            if (joints_done or stuck or i >= SETTLE_ACTIONS) and grip_done:
+                break
+            self.send(finals)
+            for a in grip_arms:
+                history[a].append(self.now.arms[a].gripper)
+
+    # -- gripper ---------------------------------------------------------------------------------
+    def gripper(self, arm: str, opening) -> Grip:
+        """Open or close a gripper (see ``robot.gripper``).  The first close after an open, empty descent
+        that ended with the fingertips resting on something (see SUSPECT_LAG_MM), with no move of that arm
+        since, is not done: it returns with ``Grip.refused`` and ``halt`` set."""
+        arm = check_arm(arm)
+        goal = parse_opening(opening)
+        before = self.now.arms[arm].gripper
+        was_squeezing = self.squeezing(arm)
+        short = None
+        if goal <= 0.05:
+            rest = self.tips[arm]
+            self.tips[arm] = None  # closing again closes
+            if rest is not None and not was_squeezing:
+                grip = Grip(arm=arm, opening=round(before, 3), width_m=self.rig.gripper.gap(before, False), holding=False,
+                            goal=goal, steps_used=self.now.step, refused=True, halt="Blocked", notes=[
+                                f"not closed: the last move ended {rest} mm short with the open fingertips resting on "
+                                "something; to close here anyway, close again"])
+                self.log({"kind": "gripper", "arm": arm, "goal": goal, "reading": before, "steps": 0,
+                          "refused": rest, "halt": "Blocked"})
+                return grip
+            short, self.short[arm] = self.short[arm], None
+        released = self.held_width[arm] if goal > 0.05 and self.carrying(arm) else None  # see FREE_GAP_M
+        self.grip_goal[arm] = goal
+        start = self.actions
+        history = [before]
+        while self.actions - start < GRIP_ACTIONS:
+            self.send()
+            history.append(self.now.arms[arm].gripper)
+            if self.actions - start >= 2 and _grip_still(history, goal):
+                break
+        if self.rig.gripper.leads and goal > before + 0.05:  # opening: the reading leads the fingers; let them arrive
+            self.send()
+            self.send()
+        reading = self.now.arms[arm].gripper
+        squeezing = goal <= 0.05
+        holding = self.holding(arm) if squeezing else False
+        if not squeezing or holding is not True:
+            self.grasped[arm] = False
+        elif not was_squeezing:
+            self.grasped[arm] = True  # a new close that stopped on something (closing again changes nothing)
+            self._caught(arm)
+        notes = []
+        if self.grasped[arm] and not was_squeezing and short is not None:
+            notes.append(f"it closed where the open descent stopped {short} mm short, held up on something")
+        if holding is None:
+            tips = slide(self.now.arms[arm].flange, self.rig.tip_reach)[2, 3]
+            if self.blocked[arm] and tips > self.rig.table_z + 0.01:
+                notes.append("the fingers stayed about fully open right after a BLOCKED move: the fingertips probably "
+                             "rest on top of something as wide as the open gripper or wider, and the same approach "
+                             "will fail again - grasp lower from the side, by a narrower part, or another way")
+            else:
+                notes.append("the fingers stayed about fully open: they are blocked (pressed on the table or against "
+                             "something) or around something as wide as the open gripper - look before lifting")
+        caught = False
+        if goal > 0.05 and reading < goal - 0.05:
+            caught = (released is not None and reading < goal - RELEASE_SHORT
+                      and self.rig.gripper.gap(reading, False) < released + FREE_GAP_M)
+            notes.append(short_open_note(reading, self.grasp_pose(arm)[2, 3] <= self.rig.table_z + NEAR_TABLE_M, caught))
+        elif 0.05 < goal < 0.95 and reading > goal + 0.05:
+            notes.append(f"stopped at {reading:.2f} instead of {goal:.2f}: something is between the fingers")
+        grip = Grip(arm=arm, opening=round(reading, 3), width_m=self.rig.gripper.gap(reading, squeezing),
+                    holding=holding, steps=self.actions - start, goal=goal,
+                    steps_used=self.now.step, notes=notes, halt="Blocked" if caught else "")
+        self.log({"kind": "gripper", "arm": arm, "goal": goal, "reading": reading, "steps": grip.steps,
+                  "holding": grip.holding, **({"halt": grip.halt} if grip.halt else {})})
+        return grip
+
+    # -- home and wait ---------------------------------------------------------------------------
+    def home(self, arm: str = "both") -> Homing:
+        arms = list(self.rig.arms) if arm in ("both", None, "all") else [check_arm(arm)]
+        start = self.actions
+        notes = []
+        moving = [a for a in arms if self.home_offset(a)[0] > 0.005 or self.home_offset(a)[1] > 2.0]
+        # lift first when below the start height, so the swing home does not drag along the table
+        for a in moving:
+            pose = self.grasp_pose(a)
+            if pose[2, 3] < self.start_pose[a][2, 3] - 0.02:
+                for lift in (0.06, 0.04, 0.02):
+                    goal = pose.copy()
+                    goal[2, 3] += lift
+                    sol = ik.refine(self.chains[a], goal, self.now.arms[a].joints)
+                    if not (sol.reached and sol.clear):
+                        continue
+                    plan, _ = ik.line_path(self.chains[a], self.now.arms[a].joints, sol.q, goal, self.speed)
+                    if plan is None:
+                        continue
+                    for q in ik.actions_for(plan, self.speed):
+                        self.send({a: q})
+                    break
+                else:
+                    _, dip = ik.swing_curve(self.chains[a], self.now.arms[a].joints, self.start_q[a])
+                    then = (f"the swing home went down to z {pose[2, 3] - dip:.3f} on the way - look whether it pushed "
+                            "something" if dip > 0.005 else
+                            f"the swing home rose from z {pose[2, 3]:.3f} without going lower")
+                    notes.append(f"{a}: could not lift straight up first (no straight rise from here at these angles); "
+                                 + then)
+        for a in arms:
+            self.asked[a] = None
+            self.aim[a] = None
+            self.blocked[a] = False
+            self.tips[a] = self.short[a] = self.alias[a] = None
+        if moving:
+            paths = {a: ik.actions_for(ik.Path([self.now.arms[a].joints.copy(), self.start_q[a].copy()], "swing"),
+                                       self.speed) for a in moving}
+            n = max(len(p) for p in paths.values())
+            for i in range(n):
+                self.send({a: p[min(i, len(p) - 1)] for a, p in paths.items()})
+            self._settle({a: self.start_q[a] for a in moving})
+        drops = [f"{a}: {d}" for a in arms if (d := self._dropped(a))]
+        result = Homing(arms={a: (1000 * self.home_offset(a)[0], self.home_offset(a)[1]) for a in arms},
+                        steps=self.actions - start, steps_used=self.now.step, notes=drops + notes,
+                        dropped=bool(drops))
+        self.log({"kind": "home", "arms": arms, "steps": result.steps, **({"dropped": True} if drops else {})})
+        return result
+
+    def wait(self, n: int) -> int:
+        n = int(n)
+        if n < 1 or n > 200:
+            raise MotionError(f"wait(n): n is a number of steps, 1..200 (one step is {self.rig.step_s:g} s)")
+        for _ in range(n):
+            self.send()
+        self.log({"kind": "wait", "steps": n})
+        return n
+
+
+def other_arm(arm: str) -> str:
+    return "right" if arm == "left" else "left"
+
+
+def other_offset(chains: dict, arm: str, joints: dict, command: dict) -> tuple[float, float]:
+    """How far the other arm's links are off its own command, and how close the arms' centre lines are (m)."""
+    other = other_arm(arm)
+    theirs = link_points(chains[other], joints[other])
+    gap = arm_gap(link_points(chains[arm], joints[arm]), theirs)
+    pushed = float(np.max(np.linalg.norm(theirs - link_points(chains[other], command[other]), axis=1)))
+    return pushed, gap
+
+
+def pushes_other(chains: dict, arm: str, joints: dict, command: dict) -> bool:
+    """The arm pushes the other one (see OTHER_PUSH_M)."""
+    pushed, gap = other_offset(chains, arm, joints, command)
+    return pushed > OTHER_PUSH_M and gap < PUSH_GAP_M
+
+
+def blocked_note(chains: dict, arm: str, joints: dict, command: dict, lag: float, head: str | None = None,
+                 way: str = "") -> str:
+    """Why an arm lags its command: it pushes the other arm (that one is off its own command too), or
+    something is in the way - the other arm when it is close and off its command at all, else an object
+    or the table.  ``way``: which way it was held (see held_way)."""
+    other = other_arm(arm)
+    head = (head or f"the arm lags its command by {1000 * lag:.0f} mm") + (f", {HELD_WORDS[way]}" if way else "")
+    pushed, gap = other_offset(chains, arm, joints, command)
+    if pushed > OTHER_PUSH_M and gap < PUSH_GAP_M:
+        return f"{head}: it is pushing the {other} arm ({1000 * pushed:.0f} mm off its own pose) - move the arms apart"
+    if gap < NEAR_ARM_M and pushed > NUDGE_M:
+        return f"{head}: something is in the way - perhaps the {other} arm, which is right next to it"
+    if gap < NEAR_ARM_M:
+        return (f"{head}: something is in the way (touching an object or the table? not the {other} arm: "
+                "it has not moved)")
+    return f"{head}: something is in the way (touching an object or the table?)"
+
+
+def check_arm(arm) -> str:
+    if arm not in ARMS:
+        raise MotionError(f"arm must be 'left' or 'right', not {arm!r}")
+    return arm
+
+
+def _vec3(v, name: str) -> np.ndarray:
+    try:
+        a = np.asarray(v, float).reshape(-1)
+    except (TypeError, ValueError):
+        raise MotionError(f"{name} must be three numbers (x, y, z) in metres") from None
+    if a.size != 3 or not np.all(np.isfinite(a)):
+        raise MotionError(f"{name} must be three numbers (x, y, z) in metres")
+    return a
+
+
+def _grip_still(history: list[float], goal: float) -> bool:
+    if len(history) >= 2 and abs(history[-1] - goal) < 0.01 and abs(history[-2] - goal) < 0.01:
+        return True
+    return len(history) >= 3 and abs(history[-1] - history[-2]) < 0.004 and abs(history[-2] - history[-3]) < 0.004
+
+
+def short_open_note(reading: float, low: bool, caught: bool = False) -> str:
+    """The note on an open that stopped short: near the table (``low``) the fingers are pressed on it;
+    higher, something beside them holds them; ``caught``: they may still be on what they held (see
+    FREE_GAP_M)."""
+    if low:
+        why, then = "the fingers are blocked (pressed on the table or against something beside them)", "lift a little"
+    else:
+        why, then = "something beside the fingers holds them", "back off a little the way the hand came in"
+    if caught:
+        return (f"opened only to {reading:.2f}, under 2 cm wider than what it held: {why}, and it may still be caught "
+                f"between them - {then}, then open again")
+    return f"opened only to {reading:.2f}: {why} - {then}, then open again"
+
+
+def _stuck(sol: ik.Solution, found=()) -> ik.Solution | None:
+    """A solution that reaches the pose but goes into the table (else the best one, ``sol``, when it
+    goes into the table within NEAR_MISS_M of it), or None."""
+    stuck = next((s for s in found if s.reached and s.problems), None)
+    if stuck is None and sol.problems and sol.pos_err <= NEAR_MISS_M:
+        stuck = sol
+    return stuck
+
+
+def _miss_reason(sol: ik.Solution, chain, goal, found=()) -> str:
+    # a solution that reaches the pose but goes into the table names the real reason, even when the
+    # best clear one (``sol``) is far off
+    stuck = _stuck(sol, found)
+    if stuck is not None:
+        return f"reaching this pose would put the {stuck.problems[0]}"
+    base = chain.base[:3, 3]
+    dist = float(np.linalg.norm(goal[:3, 3][:2] - base[:2]))
+    return (f"out of the {chain.name} arm's reach (closest: {100 * sol.pos_err:.0f} cm and "
+            f"{math.degrees(sol.rot_err):.0f}° off; the point is {dist:.2f} m from the arm's base)")
