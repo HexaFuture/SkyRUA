@@ -4,9 +4,13 @@
 
 <p align="center"><a href="README.md">English</a> · 简体中文</p>
 
-<p align="center"><img src="docs/board.zh.jpg" alt="执行看板上的一局：左边是头部相机的画面，右边是代码框和输出" width="960"></p>
+<p align="center"><a href="docs/skyrua_demo1.mp4"><img src="docs/skyrua_demo1.webp" alt="Skydive 并排操控两局：在代码框里写 Python，机器人的手臂随之运动" width="960"></a></p>
+
+<p align="center">Skydive 写代码同时完成两个任务。这里是 20 倍速，<a href="docs/skyrua_demo1.mp4">完整视频</a>长 5 分半。</p>
 
 SkyRUA 把机器人操作基准 [RoboDojo](https://github.com/RoboDojo-Benchmark/RoboDojo) 放到一个网页上。会用浏览器就能操控机器人：可以是看屏幕、点鼠标、敲键盘的 computer-use agent，也可以是人。页面上有任务说明和机器人相机的画面，在代码框里写 Python 就能控制两只手臂。仿真和判分都由 RoboDojo 完成。
+
+[Skydive](https://openai.com/index/meet-skydive/) 是 OpenAI 最近推出的一个快速的 computer-use agent，我们使用 Skydive 写代码控制机器人。视频里只给了它一句话「写代码操作机器人同时完成两个任务」，它在一个页面上并排操控两局：一局用杯子依次盖住三个积木，再按红、绿、蓝的顺序揭开（388 步）；另一局把数字摆成最大的数（506 步）。RoboDojo 判定两局都成功，各得 100 分。
 
 - **只要一个浏览器**：任务说明、使用方法、速查和完整提示词都在页面上，agent 不需要机器人专用的工具，也不需要专门的动作格式。
 - **用 Python 控制**：11 个调用负责移动手臂和在画面里测量，变量和函数保留到下一段代码。
@@ -15,6 +19,8 @@ SkyRUA 把机器人操作基准 [RoboDojo](https://github.com/RoboDojo-Benchmark
 - **也能直接发请求**：页面能做的事，都可以用 HTTP 请求完成。
 
 ## 一局怎么进行
+
+<p align="center"><img src="docs/board.zh.jpg" alt="执行看板上的一局：左边是头部相机的画面，右边是代码框和输出" width="960"></p>
 
 1. 在首页选任务、种子和布局，读右边的「任务说明」，点「开始」。仿真要 1 到 3 分钟启动，然后点「进入」。
 2. 大图是某个相机的实时画面。点一下画面不会动机器人，只把那一点填进代码：`p = robot.to_world('head', (320, 240)); print(p)`。
@@ -210,4 +216,4 @@ RoboDojo 自己的结果和每个相机的录像在它的仓库里：`eval_resul
 
 ## 许可证
 
-[Apache License 2.0](LICENSE)。[NOTICE](NOTICE) 说明了哪些内容来自 [HexaShell](https://github.com/HexaFuture/HexaShell)、[RoboDojo](https://github.com/RoboDojo-Benchmark/RoboDojo)、[XPolicyLab](https://github.com/XPolicyLab/XPolicyLab) 和 PyRUA-Lean。RoboDojo 是独立的项目，不包含在这个仓库里。
+[Apache License 2.0](LICENSE)。[NOTICE](NOTICE) 说明了哪些内容来自 [HexaShell](https://github.com/HexaFuture/HexaShell)、[RoboDojo](https://github.com/RoboDojo-Benchmark/RoboDojo) 和 [XPolicyLab](https://github.com/XPolicyLab/XPolicyLab)。RoboDojo 是独立的项目，不包含在这个仓库里。

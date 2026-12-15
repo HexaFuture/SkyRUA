@@ -4,12 +4,20 @@
 
 <p align="center">English · <a href="README_zh.md">简体中文</a></p>
 
-<p align="center"><img src="docs/board.en.jpg" alt="An episode on the board: the head camera's picture on the left, the code box and the output of the code on the right" width="960"></p>
+<p align="center"><a href="docs/skyrua_demo1.mp4"><img src="docs/skyrua_demo1.webp" alt="Skydive works two episodes side by side: it types Python into the code boxes, and the robot's arms move" width="960"></a></p>
+
+<p align="center">Skydive writes the code for two tasks at once. Shown at 20 times the speed; the <a href="docs/skyrua_demo1.mp4">full video</a> takes five and a half minutes.</p>
 
 SkyRUA puts the robot benchmark [RoboDojo](https://github.com/RoboDojo-Benchmark/RoboDojo) on a web page. Whoever can
 use a browser can work the robot there: a computer-use agent that sees the screen, clicks and types, or a person. The
 page shows the task and what the robot's cameras see, and the robot's two arms are moved by Python typed into a code box.
 RoboDojo simulates the scene and judges the result.
+
+[Skydive](https://openai.com/index/meet-skydive/) is a fast computer-use agent that OpenAI released recently. We use Skydive
+to control the robot by writing code. In the video it gets a single instruction, "write code to operate the robot and
+complete both tasks at the same time", and works two episodes side by side on one page. In one it covers three blocks with
+cups and uncovers them in the order red, green, blue (388 steps); in the other it lays digits out as the largest possible
+number (506 steps). RoboDojo judges both a success, with a score of 100.
 
 - **A browser is enough.** The task, a manual, a quick reference and a full prompt are on the page. The agent needs no
   tool for robots and no action format of its own.
@@ -21,6 +29,8 @@ RoboDojo simulates the scene and judges the result.
 - **Requests work too.** Everything that the page does can be done over HTTP.
 
 ## An episode
+
+<p align="center"><img src="docs/board.en.jpg" alt="An episode on the board: the head camera's picture on the left, the code box and the output of the code on the right" width="960"></p>
 
 1. In the lobby, choose a task, a seed and a layout, read the task on the right and press **Start**. The simulator takes
    1 to 3 minutes to come up. Then press **Open**.
@@ -252,6 +262,5 @@ Whoever can open the page can run code in its sandbox and start simulators.
 ## Licence
 
 [Apache License 2.0](LICENSE). [NOTICE](NOTICE) says what comes from
-[HexaShell](https://github.com/HexaFuture/HexaShell), [RoboDojo](https://github.com/RoboDojo-Benchmark/RoboDojo),
-[XPolicyLab](https://github.com/XPolicyLab/XPolicyLab) and PyRUA-Lean. RoboDojo is a project of its own and not part of
-this repository.
+[HexaShell](https://github.com/HexaFuture/HexaShell), [RoboDojo](https://github.com/RoboDojo-Benchmark/RoboDojo) and
+[XPolicyLab](https://github.com/XPolicyLab/XPolicyLab). RoboDojo is a project of its own and not part of this repository.

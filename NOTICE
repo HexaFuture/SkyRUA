@@ -28,20 +28,6 @@ https://github.com/XPolicyLab/XPolicyLab
   - xpolicylab/SkyRUA follows the layout of XPolicyLab's policy folders.  XPolicyLab itself is not part
     of this repository.
 
-PyRUA-Lean (Apache License 2.0, Copyright 2026 PyRUA-Lean Contributors)
-Several facts about the simulator and several ideas were first worked out there:
-  - facts about the simulator: the poses of the arm bases, the joint ranges the arms reach, the grasp
-    point's and the fingertips' place along link6, the width of what a squeezing gripper holds, the
-    mounts of the cameras and their focal lengths;
-  - numbers of the motions: at most 0.15 rad per joint and action, up to 8 actions to settle, arrival
-    within 1 cm and 5 degrees, near misses accepted within 2 cm and 8 degrees, lifting before swinging
-    home;
-  - ideas: working the robot by Python cells against a robot object, and leaving the robot's own pixels
-    out of what is measured;
-  - advice in the prompt: coming down onto an upright object from above for a side grasp with a level
-    hand, that a bumped container moves, changing arms or tilting the hand where one arm does not reach.
-
-
 ------------------------------------------------------------------------------------------------------
 RoboDojo's licence, for what is taken from its code:
 
