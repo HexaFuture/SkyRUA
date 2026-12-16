@@ -1,0 +1,4 @@
+{
+  "piper-x": {"kind": "urai", "url": "http://192.0.2.10:7860", "title": "bench 1"},
+  "fr3": {"kind": "franka", "url": "http://127.0.0.1:7861", "speed_m_s": 0.12}
+}

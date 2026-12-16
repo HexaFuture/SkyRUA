@@ -1,15 +1,15 @@
 """What an episode leaves on disk.
 
-``<result_dir>/<task>_s<seed>_l<layout>-<time>/``:
+``<result_dir>/<task>_s<seed>_l<layout>-<time>/`` (for a session with a real robot: ``<robot>-<time>/``):
 
-* ``result.json``       the verdict, the score, the steps and the time (written at the end)
+* ``result.json``       the verdict, the score, the steps and the time (written at the end); of a robot, what was reported
 * ``task.md``           the instruction and RoboDojo's task text
 * ``cells.jsonl``       one line per cell: code, output, error, time, robot calls, steps, pictures
 * ``cells/NNN.py``      the code of each cell, for reading
 * ``events.jsonl``      motions, errors, the starts of the cells' process ...
-* ``states.jsonl``      the arms after every action (joints, link6 pose, gripper)
+* ``states.jsonl``      the arms after every action (joints, link6 pose, gripper); a robot's are in ``events.jsonl``
 * ``pictures/``         the pictures that ``robot.look`` took (JPEG)
-* ``frames/``           the three cameras at the start, before each cell and at the end (JPEG)
+* ``frames/``           the cameras at the start, before each cell and at the end (JPEG)
 * ``final_state.json``  what the page showed last
 * ``workspace/``        the cells' working directory
 """
@@ -50,10 +50,15 @@ def _plain(value: Any) -> Any:
     return repr(value)
 
 
+def label_of(info: dict[str, Any]) -> str:
+    """The name of an episode of RoboDojo: its task, seed and layout."""
+    seed, layout = ("x" if info.get(key) is None else _clean(info[key]) for key in ("eval_seed", "layout"))
+    return f"{_clean(info.get('task_name') or 'task')}_s{seed}_l{layout}"
+
+
 class Records:
-    def __init__(self, root: Path, info: dict[str, Any]):
-        seed, layout = ("x" if info.get(key) is None else _clean(info[key]) for key in ("eval_seed", "layout"))
-        name = f"{_clean(info.get('task_name') or 'task')}_s{seed}_l{layout}-{time.strftime('%Y%m%dT%H%M%S')}"
+    def __init__(self, root: Path, label: str):
+        name = f"{label}-{time.strftime('%Y%m%dT%H%M%S')}"
         root.mkdir(parents=True, exist_ok=True)
         path = root / name
         n = 1

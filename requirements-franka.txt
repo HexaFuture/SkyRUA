@@ -1,0 +1,4 @@
+# What the FR3's service (python -m skyrua.real.franka.server) needs on the robot's machine, over requirements.txt.
+# franky-control ships its own libfranka; it must match the robot's firmware, see franky's compatibility table.
+franky-control==2.0.0
+pyrealsense2==2.57.7.10387

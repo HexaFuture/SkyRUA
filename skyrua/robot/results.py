@@ -124,6 +124,26 @@ class Grip:
 
 
 @dataclass
+class Both:
+    """robot.both(): both arms moved in one plan (the real two-arm robot)."""
+
+    left: Move | Grip | None
+    right: Move | Grip | None
+    steps: int = 0  # of the longer motion: the arms moved at once
+    steps_used: int | None = None
+
+    @property
+    def ok(self) -> bool:
+        return all(part.ok for part in (self.left, self.right) if isinstance(part, Move))
+
+    def __repr__(self) -> str:
+        lines = [repr(part) for part in (self.left, self.right) if part is not None]
+        return "\n".join([*lines, f"Both: {self.steps} steps together{_steps_note(self.steps_used)}"])
+
+    __str__ = __repr__
+
+
+@dataclass
 class PlannedGrip:
     """robot.gripper(..., dry_run=...): a gripper change planned, not done."""
     arm: str
@@ -272,6 +292,7 @@ class ArmStatus:
     home_dist_m: float
     home_turn_deg: float
     width_m: float | None = None  # the gap between the pads when closed on something (m)
+    point: str = "grasp point"  # what ``at`` is called: on the real robots "TCP"
 
     @property
     def xyz(self):
@@ -287,7 +308,7 @@ class ArmStatus:
             grip = f"open {self.gripper:.2f}"
         home = "home" if self.home_dist_m < 0.01 and self.home_turn_deg < 3 else \
             f"{100 * self.home_dist_m:.0f} cm / {self.home_turn_deg:.0f}° from home"
-        return (f"{self.arm}: grasp point {_xyz(self.at)} pitch {_deg(p)} yaw {_deg(y)} roll {_deg(r)}  "
+        return (f"{self.arm}: {self.point} {_xyz(self.at)} pitch {_deg(p)} yaw {_deg(y)} roll {_deg(r)}  "
                 f"gripper {grip}  ({home})")
 
     __str__ = __repr__
@@ -321,13 +342,15 @@ class TaskInfo:
     instruction: str
     step: int | None  # the steps used so far
     start: dict[str, tuple[tuple[float, float, float], tuple[float, float, float]]]
+    facts: list[str] = field(default_factory=list)  # about a real robot, one per line
+    point: str = "grasp point"
 
     def __repr__(self) -> str:
-        lines = [f"Task: {self.instruction}"]
+        lines = [f"Task: {self.instruction}", *self.facts]
         if self.step is not None:
             lines.append(f"Steps used: {self.step}")
         for arm, (xyz, ang) in self.start.items():
-            lines.append(f"Start pose {arm}: grasp point {_xyz(xyz)} pitch {_deg(ang[0])} yaw {_deg(ang[1])} "
+            lines.append(f"Start pose {arm}: {self.point} {_xyz(xyz)} pitch {_deg(ang[0])} yaw {_deg(ang[1])} "
                          f"roll {_deg(ang[2])}")
         return "\n".join(lines)
 

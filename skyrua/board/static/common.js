@@ -6,7 +6,7 @@ const query = new URLSearchParams(location.search);
 let lang = query.get('lang') || localStorage.getItem('board_lang') || (navigator.language.startsWith('zh') ? 'zh' : 'en');
 if (query.get('lang')) localStorage.setItem('board_lang', lang);
 const L = (pair) => lang === 'en' ? pair[1] : pair[0];
-const say = (x) => !x ? '' : lang === 'en' ? x.en : x.zh;
+const say = (x) => !x ? '' : typeof x === 'string' ? x : lang === 'en' ? x.en : x.zh;
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const put = (e, text) => { if (e.textContent !== text) e.textContent = text; };  // touched only when it changes
@@ -60,12 +60,26 @@ function taskName(name) {
   const base = TASKS[name.replace(/_random$/, '')];
   return base ? L(base) + L(['（随机场景）', ' (random scene)']) : '';
 }
+const aboutRun = (run) => run.robot ? run.instruction || '' : taskName(run.task);  // in a line: a robot's goal, a task in plain words
 const PHASES = {queued: ['排队中', 'queued'], starting: ['启动中', 'starting'], running: ['就绪', 'ready'], stopping: ['正在关闭', 'closing'],
   stopped: ['已关闭', 'closed'], failed: ['没有跑起来', 'failed']};
 function chipOf(run, busy) {  // [class, text] of a run's phase
+  if (run.robot) return robotChip(run, busy);
   if (run.phase === 'over') return run.success ? ['success', L(['成功', 'success'])] : ['over', L(['没有成功', 'not successful'])];
   if (run.phase === 'running' && busy) return ['busy', L(['执行中', 'working'])];
   return [run.phase === 'running' ? 'ready' : run.phase, L(PHASES[run.phase] || ['…', '…'])];
+}
+
+function robotChip(run, busy) {  // a session with a real robot: nobody judges it
+  if (run.phase === 'over') return run.report ? ['told', run.report.done ? L(['报告：完成', 'reported done']) : L(['报告：没有完成', 'reported not done'])] : ['', L(['没有写报告', 'no report'])];
+  if (run.phase === 'starting') return ['starting', L(['正在连接', 'connecting'])];
+  if (run.phase === 'failed') return ['failed', run.left_moving ? L(['断开时还在动', 'broke off moving']) : L(['没有连上或中途断开', 'failed'])];
+  if (run.phase !== 'running') return [run.phase, L(PHASES[run.phase] || ['…', '…'])];
+  if (run.silent) return ['failed', L(['会话没有应答', 'no answer'])];
+  if (run.lost) return ['failed', L(['机器人没有应答', 'no answer'])];
+  if (run.moving) return ['busy', L(['在动', 'moving'])];
+  if (run.held) return ['held', L(['已锁住', 'held'])];
+  return busy ? ['busy', L(['执行中', 'working'])] : ['ready', L(['就绪', 'ready'])];
 }
 
 function words(root = document) {  // the fixed texts of the page or of a part of it, in the language chosen
@@ -77,16 +91,17 @@ function otherLanguage() {
   lang = lang === 'en' ? 'zh' : 'en';
   localStorage.setItem('board_lang', lang);
 }
+const once = (action) => (e) => { if (e.detail < 2) action(e); };  // a double click counts as one click
 function twice(button, first, second, action) {  // a button that asks once more before it does what cannot be undone
   let timer = null;
   const show = (pair) => { button.dataset.zh = pair[0]; button.dataset.en = pair[1]; button.textContent = L(pair); };
   const calm = () => { clearTimeout(timer); timer = null; button.classList.remove('sure'); show(first); };
   show(first);
-  button.onclick = () => {
+  button.onclick = once(() => {
     if (timer) { calm(); action(); return; }
     button.classList.add('sure'); show(second);
     timer = setTimeout(calm, 5000);
-  };
+  });
 }
 async function post(path, body) {
   try {
@@ -164,6 +179,7 @@ function plain(text) {  // the quick reference: its columns matter, so it stays 
 const GUIDE = `
   <div id="guidebar">
     <h2 id="guidetitle" data-zh="怎么用这个看板（人和 computer-use agent 都适用）" data-en="How to use this board (people and computer-use agents)"></h2>
+    <div class="seg" id="whose"></div>
     <div class="seg" id="kinds"><button data-kind="quick" data-zh="速查" data-en="Quick reference"></button><button data-kind="full" data-zh="完整提示词（英文）" data-en="Full prompt"></button></div>
     <span class="grow"></span>
     <span id="copied" class="muted"></span>
@@ -173,6 +189,15 @@ const GUIDE = `
   <div id="chapters"></div>
   <div id="screen"><div id="text" class="doc"></div></div>`;
 let view = 'work', kind = 'quick', screenNo = 0, source = '', wanted = '', viewed = () => {};
+// whose texts they are: {name, title (in both languages), help and prompt (their addresses)}; with several there is a button each
+let texts = [{name: '', help: '/api/help', prompt: '/api/prompt'}], whose = 0;
+function textsOf(list) {
+  if (JSON.stringify(list) === JSON.stringify(texts)) return;
+  const name = texts[whose] && texts[whose].name;
+  texts = list;
+  whose = Math.max(0, texts.findIndex((t) => t.name === name));
+  if (!$('guide').hidden) read();
+}
 function show(name) {  // 'work', 'howto', 'prompt', or one of the page's own
   view = name;
   const reading = name === 'howto' || name === 'prompt';
@@ -187,7 +212,15 @@ async function read() {
   const full = view === 'prompt' && kind === 'full';
   $('guidetitle').hidden = !($('kinds').hidden = view !== 'prompt');
   all('#kinds button').forEach((b) => b.classList.toggle('on', b.dataset.kind === kind));
-  const from = view === 'howto' ? `/api/help?lang=${lang}` : full ? '/api/prompt' : `/api/prompt?quick=1&lang=${lang}`;
+  const places = texts.map((t) => view === 'howto' ? t.help : t.prompt), one = places.every((at) => at === places[0]);
+  $('whose').hidden = one;
+  $('whose').replaceChildren(...(one ? [] : texts).map((t, i) => {
+    const b = make('button', i === whose ? 'on' : '', L(t.title));
+    b.onclick = () => { whose = i; read(); };
+    return b;
+  }));
+  const at = places[whose], more = (what) => at + (at.includes('?') ? '&' : '?') + what;
+  const from = view === 'howto' ? more(`lang=${lang}`) : full ? at : more(`quick=1&lang=${lang}`);
   wanted = from;
   const text = await (await fetch(from)).text();
   if (wanted !== from) return;  // something else was asked for meanwhile

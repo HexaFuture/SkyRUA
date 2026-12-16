@@ -199,6 +199,28 @@ def test_cells_that_do_not_end(kernel, monkeypatch):
     assert "NameError" in k.run("kept").error
 
 
+def test_a_cell_that_is_to_end_ends(kernel, monkeypatch):
+    """Whenever that is asked: before it began, as it begins, while it computes, and though it catches what it can."""
+    monkeypatch.setattr(host_module, "GRACE_S", 2.0)
+    asked = threading.Event()
+    k = kernel(stopped=asked.is_set)
+    assert k.run("x = 5").error is None
+    asked.set()
+    answer = k.run("x = 6")
+    assert "before it began" in answer.error and not answer.restarted
+    for after_s in (0.0, 0.001, 0.003, 0.3):
+        asked.clear()
+        threading.Timer(after_s, asked.set).start()
+        begun = time.monotonic()
+        answer = k.run("import time\nwhile True: time.sleep(0.01)")
+        assert answer.error.startswith("Interrupted") and not answer.restarted and time.monotonic() - begun < 1.9, (after_s, answer)
+    asked.clear()
+    assert k.run("print(x)").output == "5\n"
+    threading.Timer(0.3, asked.set).start()
+    answer = k.run("while True:\n    try:\n        while True: time.sleep(0.01)\n    except BaseException: print('no')")
+    assert "all variables are lost" in answer.error and answer.restarted
+
+
 def test_the_host_interrupts(kernel):
     """A cell that computes stops where it is; a robot call that it waits for is finished first."""
     calls = []

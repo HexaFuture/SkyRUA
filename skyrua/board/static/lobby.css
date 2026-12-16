@@ -39,5 +39,5 @@
   #sides { display: none; } #side { grid-template-rows: minmax(0, 1fr); }
   #side[data-side] #task, #side[data-side] #runs { display: block; }
 }
-@media (max-width: 1150px) { #machines { display: none; } #steps { font-size: .8438rem; gap: 2px .875rem; } .run { grid-template-columns: 7rem minmax(0, 1fr) auto; } #live { grid-template-columns: 1fr; } #ended .when { display: none; } }
+@media (max-width: 1150px) { .machine:not(.lost) { display: none; } #steps { font-size: .8438rem; gap: 2px .875rem; } .run { grid-template-columns: 7rem minmax(0, 1fr) auto; } #live { grid-template-columns: 1fr; } #ended .when { display: none; } }
 @media (max-height: 560px) { #steps { display: none; } }

@@ -23,7 +23,7 @@ import numpy as np
 from ..errors import Refused
 from ..robot.results import Spot
 from ..world import ARM_BASES, TABLE_X as TABLE_TOP_X, TABLE_Y as TABLE_TOP_Y, TABLE_Z
-from .cameras import Camera, cameras_for, check_cam, triangulate
+from .cameras import Camera, cameras_for, check_cam, pixel_of, triangulate
 from .robotmask import robot_mask
 
 #: Rays of a matched pair should pass closer than this (mm); beyond it the picks likely differ.
@@ -40,20 +40,6 @@ TABLE_Y = (ARM_BASES["left"][0][1], round(TABLE_TOP_Y[1] + TABLE_MARGIN, 6))
 #: A picked pixel shows the robot when it, or more than this share of the 5 x 5 patch around it, lies
 #: in the robot's outline (drawn without a margin).
 ON_ROBOT_PATCH = 0.5
-
-
-def pixel_of(value, camera: Camera) -> tuple[float, float]:
-    try:
-        xy = np.asarray(value, float).reshape(-1)
-    except (TypeError, ValueError):
-        raise Refused("a pixel is (x, y): column, row from the top-left corner") from None
-    if xy.size != 2 or not np.all(np.isfinite(xy)):
-        raise Refused("a pixel is (x, y): column, row from the top-left corner")
-    x, y = float(xy[0]), float(xy[1])
-    if not (-0.5 <= x <= camera.width - 0.5 and -0.5 <= y <= camera.height - 0.5):
-        raise Refused(f"pixel ({x:.0f}, {y:.0f}) is outside the {camera.name} picture "
-                          f"(x 0..{camera.width - 1}, y 0..{camera.height - 1})")
-    return x, y
 
 
 def mm_per_pixel_on_plane(camera: Camera, point: np.ndarray, direction: np.ndarray) -> float:

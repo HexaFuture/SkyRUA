@@ -8,7 +8,6 @@ sandbox: they are checked here, and errors the player should see come back as
 
 from __future__ import annotations
 
-import math
 from typing import Any, Callable
 
 import numpy as np
@@ -18,13 +17,14 @@ from ..kernel.host import CallFailed, Stop
 from ..motion.chain import slide
 from ..motion.driver import Driver, EpisodeOver, MotionError, display_angles
 from ..state import CAMERAS, Snapshot, parse_obs
-from ..vision import overlay
 from ..vision.cameras import cameras_for, check_cam
 from ..vision.spots import to_world
 from ..vision.surfaces import Surfaces
 from ..world import ARMS, SECONDS_PER_ACTION
 from ..xpl.bridge import Bridge
 from . import results as R
+from .arguments import degrees_of, point_of
+from .look import Attach, cameras_named, look
 
 #: The calls a cell may make.
 CALLS = frozenset({"goto", "gripper", "home", "wait", "to_world", "to_pixel", "task", "state", "image", "look",
@@ -39,7 +39,7 @@ def describe_verdict(verdict: dict | None) -> str:
 
 class RobotHost:
     def __init__(self, bridge: Bridge, first: Snapshot, *, log: Callable[[dict], None] | None = None,
-                 attach: Callable[[str, np.ndarray, str], None] | None = None,
+                 attach: Attach | None = None,
                  on_step: Callable[[int, dict, dict], None] | None = None):
         self.bridge = bridge
         self.snap = first
@@ -48,7 +48,7 @@ class RobotHost:
         self.shown: dict[str, Snapshot] = dict.fromkeys(first.images, first)
         self.looked: dict[str, Snapshot] = {}
         self.log = log or (lambda event: None)
-        self.attach = attach or (lambda kind, image, caption: None)
+        self.attach = attach or (lambda kind, image, caption, region: None)
         self.on_step = on_step or (lambda seq, obs, action: None)
         self.driver = Driver(self, first, log=self.log)
         self.surfaces = Surfaces(self)
@@ -98,8 +98,8 @@ class RobotHost:
     # -- motion ------------------------------------------------------------------------------------
     def _goto(self, arm, xyz=None, *, by=None, pitch=None, yaw=None, roll=None, grip=None, path="auto",
               dry_run=False, contact=False, gentle=False):
-        spec = dict(xyz=None if xyz is None else point_of(xyz), by=by, pitch=_num(pitch, "pitch"),
-                    yaw=_num(yaw, "yaw"), roll=_num(roll, "roll"), grip=grip, path=path, contact=bool(contact),
+        spec = dict(xyz=None if xyz is None else point_of(xyz), by=by, pitch=degrees_of(pitch, "pitch"),
+                    yaw=degrees_of(yaw, "yaw"), roll=degrees_of(roll, "roll"), grip=grip, path=path, contact=bool(contact),
                     gentle=bool(gentle))
         if dry_run:  # True, or an earlier dry run to go on from (Driver.chain_goto)
             return self.driver.chain_goto(arm, _after(dry_run), **spec)
@@ -185,38 +185,11 @@ class RobotHost:
         return cameras_for(self.snap)[check_cam(cam)].info()
 
     def _look(self, cams="head", *, grid=False, marks=None, crop=None, zoom=None, tile=False, note=None):
-        names = list(CAMERAS) if cams in ("all", None) else [cams] if isinstance(cams, str) else list(cams)
-        names = [check_cam(c) for c in names]
-        if not names:
-            raise Refused("look: name at least one camera")
-        if crop is not None and len(names) > 1:
-            raise Refused("look: crop applies to one camera at a time")
-        models = cameras_for(self.snap)
-        rendered, notes = [], []
-        for cam in names:
-            image = self.snap.images.get(cam)
-            if image is None:
-                notes.append(f"no {cam} picture")
-                continue
-            img, more = overlay.render(image, cam=cam, grid=bool(grid), marks=marks, crop=crop, zoom=zoom,
-                                       project=lambda p, c=models[cam]: c.pixel(point_of(p)))
-            rendered.append((cam, img))
-            notes += more
-        if not rendered:
-            raise Refused("look: none of those pictures is available")
-        self.looked.update(dict.fromkeys((c for c, _ in rendered), self.snap))
-        extras = [w for w, on in (("grid", grid), ("marks", marks), ("crop", crop)) if on]
-        extra = f" ({', '.join(extras)})" if extras else ""
-        what = ", ".join(c for c, _ in rendered) + extra
-        end = f" — {note}" if note else ""
-        side_by_side = bool(tile) and len(rendered) > 1
-        if side_by_side:
-            self.attach("look", overlay.side_by_side([im for _, im in rendered]), f"look: {what}{end} (side by side)")
-        else:
-            for cam, img in rendered:
-                self.attach("look", img, f"look: {cam}{extra}{end}")
-        return R.Picture(cams=[c for c, _ in rendered], what=what + (", side by side" if side_by_side else ""),
-                         notes=notes)
+        names = cameras_named(cams, CAMERAS, check_cam)
+        picture = look(names, self.snap.images, cameras_for(self.snap), self.attach, grid=grid, marks=marks, crop=crop,
+                       zoom=zoom, tile=tile, note=note)
+        self.looked.update(dict.fromkeys(picture.cams, self.snap))
+        return picture
 
     def cell_seen(self) -> None:
         """The results of a cell, with the pictures robot.look took in it, have reached the player."""
@@ -240,32 +213,3 @@ def _after(dry_run) -> int | None:
         return int(dry_run.chain)
     raise Refused("dry_run takes True or the result of an earlier dry run (a Move of goto(..., dry_run=...) or a "
                   "Grip of gripper(..., dry_run=...))")
-
-
-def point_of(value) -> np.ndarray:
-    """A world point from a tuple, an array, a Spot or an arm's status (its grasp point)."""
-    if isinstance(value, R.Spot):
-        if value.xyz is None:
-            raise R.NotFound(f"the Spot has no world point: {value.warning}")
-        value = value.xyz
-    elif isinstance(value, R.ArmStatus):
-        value = value.at
-    try:
-        p = np.asarray(value, float).reshape(-1)
-    except (TypeError, ValueError):
-        raise Refused("a world point is three numbers (x, y, z) in metres") from None
-    if p.size != 3 or not np.all(np.isfinite(p)):
-        raise Refused("a world point is three numbers (x, y, z) in metres")
-    return p
-
-
-def _num(v, name: str):
-    if v is None:
-        return None
-    try:
-        f = float(v)
-    except (TypeError, ValueError):
-        raise Refused(f"{name} is a number of degrees") from None
-    if not math.isfinite(f):
-        raise Refused(f"{name} is a number of degrees")
-    return f

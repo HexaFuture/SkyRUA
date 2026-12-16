@@ -6,9 +6,9 @@ Robot calls arrive as ("call", number, name, args, kwargs) and are answered by `
 a call is answered with "stop", which ends the cell.
 
 Watchdogs, besides the worker's own limit on computing time: a cell that neither calls the robot nor finishes for
-``idle_s`` (sleeping, waiting on something) is interrupted, and so is one running longer than ``total_s`` in all.  A
-worker that does not come back from an interrupt, or that sends something else than its messages, is ended and
-replaced; its variables are lost and the result says so.
+``idle_s`` (sleeping, waiting on something) is interrupted, and so is one running longer than ``total_s`` in all, or one
+that ``stopped`` wants to end.  A worker that does not come back from that, or that sends something else than its
+messages, is ended and replaced; its variables are lost and the result says so.
 """
 
 from __future__ import annotations
@@ -33,6 +33,9 @@ ROOT = Path(__file__).resolve().parents[2]
 BOOT = "import sys; sys.path.insert(0, sys.argv[3]); from skyrua.kernel.worker import main; main(sys.argv[1:])"
 #: Seconds the worker gets to start, to stop after an interrupt, and to get a message through once it has begun.
 START_S, GRACE_S, TALK_S = 120.0, 10.0, 30
+#: How often it is seen whether the cell is to end, and how often a cell is interrupted until it does (s): the code may
+#: catch one interrupt, and one that comes before the code has begun is lost.
+LOOK_S, AGAIN_S = 0.2, 1.0
 
 
 @dataclass
@@ -66,14 +69,17 @@ Dispatch = Callable[[str, tuple, dict], Any]
 
 
 class Kernel:
-    def __init__(self, workspace: Path, dispatch: Dispatch, *, cpu_s: float = 120.0, idle_s: float = 150.0,
-                 total_s: float = 1800.0, log: Callable[[dict], None] | None = None):
+    def __init__(self, workspace: Path, dispatch: Dispatch, *, robot: str = "skyrua.robot.proxy:Robot",
+                 cpu_s: float = 120.0, idle_s: float = 150.0, total_s: float = 1800.0,
+                 log: Callable[[dict], None] | None = None, stopped: Callable[[], bool] = lambda: False):
         self.workspace = Path(workspace).resolve()
         self.dispatch = dispatch
+        self.robot = robot  # the class of the cells' ``robot``, as module:name
         self.cpu_s = cpu_s
         self.idle_s = idle_s
         self.total_s = total_s
         self.log = log or (lambda event: None)
+        self.stopped = stopped  # the cell that runs, or is about to, is to end where it is
         self.proc: subprocess.Popen | None = None
         self.conn: Connection | None = None
         self.sandbox_note = ""
@@ -93,13 +99,14 @@ class Kernel:
             "OMP_NUM_THREADS": "2",
             "OPENBLAS_NUM_THREADS": "2",
             "MKL_NUM_THREADS": "2",
+            "NUMPY_MADVISE_HUGEPAGE": "0",  # asking for huge pages can take seconds on a machine whose memory is in small pieces
             "TMPDIR": str(self.workspace),
         }
         errors = self.workspace.parent / "worker.err"
         with open(errors, "ab") as err:
             self.proc = subprocess.Popen(
                 [sys.executable, "-I", "-B", "-c", BOOT, str(theirs.fileno()), str(self.workspace), str(ROOT),
-                 str(self.cpu_s)],
+                 str(self.cpu_s), self.robot],
                 pass_fds=(theirs.fileno(),), env=env, cwd=str(self.workspace), stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL, stderr=err, start_new_session=True)
         theirs.close()
@@ -156,6 +163,10 @@ class Kernel:
             except ProcessLookupError:
                 pass
 
+    def end_now(self) -> None:
+        """End the worker where it is, from any thread: the cell that runs is told as one whose process has gone."""
+        self._kill()
+
     # -- cells -------------------------------------------------------------------------------------
     def run(self, code: str) -> CellResult:
         restarted = False
@@ -165,9 +176,11 @@ class Kernel:
         t0 = time.monotonic()
         calls: list[dict] = []
         last = t0
-        interrupted_at = None
+        interrupted_at = told_at = None
         why = ""
         stop_reason = None
+        if self.stopped():
+            return CellResult("", "Interrupted: the cell was stopped before it began", restarted=restarted)
         try:
             wire.send(self.conn, "exec", code)
         except OSError:
@@ -175,7 +188,9 @@ class Kernel:
         while True:
             now = time.monotonic()
             if interrupted_at is None:
-                if now - last > self.idle_s:
+                if self.stopped():
+                    why = "the cell was stopped. Variables defined so far are kept."
+                elif now - last > self.idle_s:
                     why = (f"the cell was stopped after {self.idle_s:.0f} s without finishing or calling the "
                            "robot (sleeping or waiting?). Variables defined so far are kept.")
                 elif now - t0 > self.total_s:
@@ -184,7 +199,7 @@ class Kernel:
                 if why:
                     self.log({"kind": "cell_interrupt", "why": why})
                     self.interrupt()
-                    interrupted_at = now
+                    interrupted_at = told_at = now
             elif now - interrupted_at > GRACE_S:
                 self._kill()
                 self.close()
@@ -192,7 +207,10 @@ class Kernel:
                 return CellResult("", f"Interrupted: {why.split('. ')[0]}; the Python process did not stop "
                                   "and was restarted: all variables are lost.", stopped=stop_reason is not None,
                                   restarted=True, elapsed=now - t0, calls=calls)
-            if not self.conn.poll(1.0):
+            elif now - told_at > AGAIN_S:
+                self.interrupt()
+                told_at = now
+            if not self.conn.poll(LOOK_S):
                 if self.proc.poll() is not None:
                     return self._died(t0, calls, stop_reason)
                 continue
@@ -239,6 +257,7 @@ class Kernel:
                 answer = ("stop", stop_reason)
                 if interrupted_at is None:  # code that catches this too is not waited for
                     why, interrupted_at = stop_reason, time.monotonic()
+                    told_at = interrupted_at
             try:
                 wire.send(self.conn, *answer)
             except OSError:

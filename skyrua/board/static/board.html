@@ -11,6 +11,7 @@
 <body>
 <header id="top">
   <a class="button back" href="/" title="/">←&nbsp;<span data-zh="全部对局" data-en="All episodes"></span></a>
+  <button id="stopall" hidden></button>
   <nav id="views" role="tablist">
     <button data-view="work" role="tab" data-zh="写代码" data-en="Write code"></button>
     <button data-view="task" role="tab" class="one" data-zh="任务说明" data-en="The task"></button>
@@ -22,6 +23,7 @@
   <button id="lang" aria-label="language">EN</button>
 </header>
 
+<div id="told" role="alert" hidden></div>
 <main id="columns"></main>
 <section id="guide" hidden></section>
 
@@ -35,7 +37,14 @@
     <span class="chip" data-ui="phase" role="status">…</span>
     <button data-ui="next" data-zh="再开一局…" data-en="Next…" hidden></button>
     <button data-ui="finish"></button>
+    <button data-ui="report" data-zh="结束…" data-en="Finish…" hidden></button>
     <button class="two" data-ui="change" data-zh="换一局" data-en="Change"></button>
+  </div>
+
+  <div class="band" data-ui="band" hidden>
+    <b data-ui="bandkind"></b>
+    <span class="grow" data-ui="bandtext" role="status"></span>
+    <button data-ui="goon" data-zh="继续" data-en="Go on"></button>
   </div>
 
   <div class="work">
@@ -50,14 +59,12 @@
         <span class="label cut" data-zh="点图：像素填进代码" data-en="A click types the pixel"></span>
         <b class="at num" data-ui="at"></b>
         <span class="grow"></span>
-        <div class="seg cams" data-ui="cams" role="radiogroup">
-          <button data-cam="head" role="radio">head</button>
-          <button data-cam="left_wrist" role="radio">left_wrist</button>
-          <button data-cam="right_wrist" role="radio">right_wrist</button>
-        </div>
+        <div class="seg cams" data-ui="cams" role="radiogroup"></div>
       </div>
       <div class="view" data-ui="view" aria-label="camera picture: a click types the pixel into the code">
         <img data-ui="picture" alt="" draggable="false">
+        <svg class="axes" data-ui="axes" viewBox="0 0 100 100" hidden></svg>
+        <b class="stale" data-ui="stale" hidden></b>
         <div class="lookview" data-ui="lookview" hidden><img data-ui="lookimage" alt="" draggable="false"></div>
         <span class="cross" data-ui="cross"></span>
       </div>
@@ -69,7 +76,7 @@
       <div class="booting" data-ui="booting" hidden>
         <h2 data-ui="boottitle"></h2>
         <p class="num" data-ui="boottime"></p>
-        <p><b data-zh="趁这个时间，先读「任务说明」「怎么用」和「提示词」。" data-en="Meanwhile read the task, “How to use” and “Prompt”."></b></p>
+        <p data-ui="bootread"><b data-zh="趁这个时间，先读「任务说明」「怎么用」和「提示词」。" data-en="Meanwhile read the task, “How to use” and “Prompt”."></b></p>
         <div class="row">
           <button data-ui="bootstop"></button>
           <button class="two" data-ui="bootchange" data-zh="换一局" data-en="Change"></button>
@@ -86,6 +93,21 @@
           <span class="grow"></span>
           <button class="open" data-ui="readhowto" data-zh="怎么用" data-en="How to use"></button>
           <button class="open" data-ui="readprompt" data-zh="提示词" data-en="Prompt"></button>
+        </div>
+      </div>
+      <div class="read" data-ui="reporting" hidden>
+        <div class="doc">
+          <h3 data-zh="任务完成了吗？" data-en="Is it done?"></h3>
+          <p data-zh="没有自动判分。请再看一眼画面，然后写下你看到的。" data-en="Nobody judges it. Look at the pictures once more, then write what you saw."></p>
+          <p data-zh="会话随之结束，之后它不会再让手臂动。" data-en="The session ends with it, and does not move the arms any more."></p>
+          <textarea class="note" data-ui="note" rows="4" aria-label="what you saw"></textarea>
+          <p class="bad" data-ui="reporterror" role="status"></p>
+        </div>
+        <div class="row">
+          <button class="act" data-ui="done" data-zh="完成了" data-en="Done"></button>
+          <button class="open" data-ui="notdone" data-zh="没有完成" data-en="Not done"></button>
+          <span class="grow"></span>
+          <button data-ui="notyet" data-zh="先不结束" data-en="Not yet"></button>
         </div>
       </div>
       <div class="write" data-ui="write">
@@ -107,10 +129,12 @@
     <div class="card">
       <div class="verdict" data-ui="verdict"></div>
       <p class="muted" data-ui="endedby"></p>
+      <p data-ui="endnote"></p>
       <pre class="log" data-ui="endlog" hidden></pre>
       <div class="row ends">
         <button class="act" data-ui="nextlayout" data-zh="下一个布局" data-en="Next layout"></button>
         <button data-ui="again" data-zh="这个布局再来一次" data-en="This layout again"></button>
+        <a class="button act one" data-ui="newsession" data-zh="再开一个会话" data-en="A new session" hidden></a>
         <a class="button one" href="/" data-zh="全部对局" data-en="All episodes"></a>
         <button class="two" data-ui="endchange" data-zh="换一局" data-en="Change"></button>
         <button data-ui="stay" data-zh="留在这里看" data-en="Stay here"></button>

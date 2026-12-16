@@ -18,6 +18,7 @@ from typing import Callable, Protocol
 import numpy as np
 
 from ..geometry import angle_between, homogeneous, wrap_deg
+from ..robot.arguments import opening_of
 from ..robot.results import Grip, Homing, Move, PlannedGrip
 from ..state import ArmReading, Snapshot
 from ..world import ARMS
@@ -156,23 +157,6 @@ class MotionError(Exception):
 
 class Link(Protocol):
     def act(self, action: dict) -> Snapshot: ...
-
-
-def parse_opening(opening) -> float:
-    if isinstance(opening, str):
-        word = opening.strip().lower()
-        if word in ("open", "opened"):
-            return 1.0
-        if word in ("close", "closed", "shut"):
-            return 0.0
-        raise MotionError(f"gripper opening must be 0..1, 'open' or 'close', not {opening!r}")
-    try:
-        value = float(opening)
-    except (TypeError, ValueError):
-        raise MotionError(f"gripper opening must be 0..1, 'open' or 'close', not {opening!r}") from None
-    if not 0.0 <= value <= 1.0:
-        raise MotionError(f"gripper opening must be between 0 (closed) and 1 (open), not {value}")
-    return value
 
 
 def display_angles(rot: np.ndarray) -> tuple[float, float, float]:
@@ -377,7 +361,7 @@ class Driver:
         want = (cur[0] if pitch is None else float(pitch),
                 cur[1] if yaw is None else float(yaw),
                 cur[2] if roll is None else float(roll))
-        goal_grip = None if grip is None else parse_opening(grip)
+        goal_grip = None if grip is None else opening_of(grip)
         # a closed gripper whose fingers sit half a turn from the yaw an empty approach asked for keeps
         # their heading when asked for that yaw again (see ALIAS_DEG); roll=0 as well turns them there
         alias, kept = self.alias[arm], None
@@ -627,7 +611,7 @@ class Driver:
         chain_goto): a close is supposed to catch what is between the fingers, so the dry runs after it carry
         it.  Nothing moves."""
         arm = check_arm(arm)
-        goal = parse_opening(opening)
+        goal = opening_of(opening)
         real = self._chain_state()
         try:
             if after is not None:
@@ -926,7 +910,7 @@ class Driver:
         that ended with the fingertips resting on something (see SUSPECT_LAG_MM), with no move of that arm
         since, is not done: it returns with ``Grip.refused`` and ``halt`` set."""
         arm = check_arm(arm)
-        goal = parse_opening(opening)
+        goal = opening_of(opening)
         before = self.now.arms[arm].gripper
         was_squeezing = self.squeezing(arm)
         short = None

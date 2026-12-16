@@ -122,8 +122,8 @@ class View:
 
 
 def render(image: np.ndarray, *, cam: str, grid: bool = False, marks: Iterable | None = None, crop=None, zoom=None,
-           project: Callable[[Any], tuple[float, float] | None] | None = None) -> tuple[np.ndarray, list[str]]:
-    """One annotated picture and notes about what could not be drawn."""
+           project: Callable[[Any], tuple[float, float] | None] | None = None) -> tuple[View, list[str]]:
+    """One picture (or a region of it) with what is drawn on it, and notes about what could not be."""
     view = View(image, crop, zoom)
     notes: list[str] = []
     if grid:
@@ -139,7 +139,7 @@ def render(image: np.ndarray, *, cam: str, grid: bool = False, marks: Iterable |
                          + (" region" if crop else ""))
     title = cam if crop is None else f"{cam} x{view.zoom:.1f} [{view.x0}..{view.x1}]x[{view.y0}..{view.y1}]"
     _text(view.image, title, (4, view.image.shape[0] - 18 if grid else view.image.shape[0] - 4), 0.5, (255, 255, 0))
-    return view.image, notes
+    return view, notes
 
 
 def parse_mark(mark, project) -> tuple[float | None, Any, str | None]:

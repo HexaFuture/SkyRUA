@@ -4,6 +4,9 @@ logs/
 *.log
 # this machine's settings (copied from config/env.example.sh)
 config/env.sh
+# the real robots this machine reaches (copied from config/robots.example.json), and the cell of a Franka arm
+config/robots.json
+config/*rig*.json
 __pycache__/
 *.pyc
 .pytest_cache/

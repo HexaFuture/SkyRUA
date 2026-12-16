@@ -6,6 +6,8 @@ at (319.5, 239.5).  A camera looks along its own -z axis with +y up the picture 
 convention); ``pose`` is camera-to-world.
 The head camera is fixed; a wrist camera rides on its arm's link6 (the pose RoboDojo reports as
 ``<arm>_ee_pose``), so its model is built from the reading the picture was taken with.
+A camera that reports its own intrinsics (a real robot's, :meth:`Camera.from_cv`) keeps them as ``k``: fx and fy
+may differ, and the optical axis need not pass through the middle of the picture.
 
 Sources in the RoboDojo repository: ``env_cfg/camera/template.py`` (resolution, focal length and
 horizontal aperture of the GEMINI_345LG head camera and the D435 wrist cameras; the focal length in
@@ -19,7 +21,7 @@ Euler angles are intrinsic XYZ, in degrees (``utils/rotations.py``).
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -84,14 +86,33 @@ class Camera:
     pose: np.ndarray  # 4x4 camera-to-world
     width: int = WIDTH
     height: int = HEIGHT
+    #: the intrinsic matrix of a camera that reports it; without it fx = fy = focal and the optical axis passes
+    #: through the middle of the picture
+    k: np.ndarray | None = field(default=None, kw_only=True)
+
+    @classmethod
+    def from_cv(cls, name: str, k, t_world_camera, width: int, height: int) -> Camera:
+        """A camera given the OpenCV way: its intrinsics ``k``, and its camera-to-world pose with the camera's x to
+        the right, y down and z forward."""
+        k = np.asarray(k, float)
+        pose = np.asarray(t_world_camera, float) @ np.diag([1.0, -1.0, -1.0, 1.0])
+        return cls(name, float(k[0, 0]), pose, width, height, k=k)
+
+    @property
+    def fx(self) -> float:
+        return self.focal if self.k is None else float(self.k[0, 0])
+
+    @property
+    def fy(self) -> float:
+        return self.focal if self.k is None else float(self.k[1, 1])
 
     @property
     def cx(self) -> float:
-        return (self.width - 1) / 2.0
+        return (self.width - 1) / 2.0 if self.k is None else float(self.k[0, 2])
 
     @property
     def cy(self) -> float:
-        return (self.height - 1) / 2.0
+        return (self.height - 1) / 2.0 if self.k is None else float(self.k[1, 2])
 
     @property
     def position(self) -> np.ndarray:
@@ -106,8 +127,8 @@ class Camera:
         local = self.to_camera(points)
         depth = -local[:, 2]
         safe = np.where(np.abs(depth) < 1e-9, 1e-9, depth)
-        x = self.focal * local[:, 0] / safe + self.cx
-        y = -self.focal * local[:, 1] / safe + self.cy
+        x = self.fx * local[:, 0] / safe + self.cx
+        y = -self.fy * local[:, 1] / safe + self.cy
         return np.stack([x, y], axis=1), depth
 
     def pixel(self, point) -> tuple[float, float] | None:
@@ -123,7 +144,7 @@ class Camera:
     def rays(self, pixels) -> np.ndarray:
         """Unit world directions of the rays through pixels (N, 2) as (x, y)."""
         px = np.asarray(pixels, float).reshape(-1, 2)
-        local = np.stack([(px[:, 0] - self.cx) / self.focal, -(px[:, 1] - self.cy) / self.focal,
+        local = np.stack([(px[:, 0] - self.cx) / self.fx, -(px[:, 1] - self.cy) / self.fy,
                           -np.ones(len(px))], axis=1)
         world = local @ self.pose[:3, :3].T
         return world / np.linalg.norm(world, axis=1, keepdims=True)
@@ -133,13 +154,13 @@ class Camera:
 
     def matrix(self) -> np.ndarray:
         """The intrinsic matrix."""
-        return np.array([[self.focal, 0.0, self.cx], [0.0, self.focal, self.cy], [0.0, 0.0, 1.0]])
+        return np.array([[self.fx, 0.0, self.cx], [0.0, self.fy, self.cy], [0.0, 0.0, 1.0]])
 
     def info(self) -> CameraInfo:
         return CameraInfo(name=self.name, width=self.width, height=self.height, focal_px=self.focal,
                           center_px=(self.cx, self.cy), position=tuple(float(v) for v in self.position),
                           rotation=[[float(v) for v in row] for row in self.pose[:3, :3]],
-                          fy_px=self.focal, k=self.matrix().tolist())
+                          fy_px=self.fy, k=self.matrix().tolist())
 
 
 def wrist_pose(flange: np.ndarray) -> np.ndarray:
@@ -161,6 +182,20 @@ def check_cam(cam) -> str:
     if name not in CAMERAS:
         raise Refused(f"camera must be one of {', '.join(CAMERAS)}, not {cam!r}")
     return name
+
+
+def pixel_of(value, camera: Camera) -> tuple[float, float]:
+    try:
+        xy = np.asarray(value, float).reshape(-1)
+    except (TypeError, ValueError):
+        raise Refused("a pixel is (x, y): column, row from the top-left corner") from None
+    if xy.size != 2 or not np.all(np.isfinite(xy)):
+        raise Refused("a pixel is (x, y): column, row from the top-left corner")
+    x, y = float(xy[0]), float(xy[1])
+    if not (-0.5 <= x <= camera.width - 0.5 and -0.5 <= y <= camera.height - 0.5):
+        raise Refused(f"pixel ({x:.0f}, {y:.0f}) is outside the {camera.name} picture "
+                      f"(x 0..{camera.width - 1}, y 0..{camera.height - 1})")
+    return x, y
 
 
 def triangulate(o1, d1, o2, d2) -> tuple[np.ndarray, float, float]:

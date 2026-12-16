@@ -8,6 +8,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -19,7 +20,7 @@ from skyrua.board import cards, score_of
 from skyrua.board import manager as manager_module
 from skyrua.board import runs as runs_module
 from skyrua.board.manager import Handler, Manager, Peer, Server, check_robodojo, key_of
-from skyrua.board.runs import Machine, NoRoom, group_alive, tasks_of
+from skyrua.board.runs import Machine, NoRoom, Run, group_alive, tasks_of
 
 ROOT = Path(__file__).resolve().parents[1]
 KEY = "a-key-for-this-test"
@@ -65,8 +66,9 @@ class Visitor:
     """A manager on a port of its own, and requests to it."""
 
     def __init__(self, robodojo, results, name="here", peers=(), key=KEY, **kw):
-        self.machine = Machine(name, results, robodojo, [], kw.get("per_gpu", 1), kw.get("max_runs", 4), 0.0, {})
-        self.manager = Manager(self.machine, list(peers), tasks_of(robodojo), key)
+        self.machine = Machine(name, results, robodojo, [], kw.get("per_gpu", 1), kw.get("max_runs", 4), 0.0,
+                               kw.get("settings", {}), kw.get("robots"))
+        self.manager = Manager(self.machine, list(peers), tasks_of(robodojo) if robodojo else {}, key)
         self.server = Server(("127.0.0.1", 0), type("H", (Handler,), {"manager": self.manager}))
         self.port = self.server.server_address[1]
         self.key = key
@@ -156,6 +158,8 @@ robot.look('head')
     assert v.get(a + "api/state")["board"]["arms"]["left"]["holding"] and not v.get(b + "api/state")["board"]["arms"]["left"]["holding"]
     small, full = v.get(a + "api/frame/head.jpg?small=1&fast=1"), v.get(a + "api/frame/head.jpg")
     assert small[:2] == full[:2] == b"\xff\xd8" and len(small) < len(full)
+    code, answer, _ = v.ask("GET", a + "api/frame/external.jpg")
+    assert code == 404 and "head, left_wrist, right_wrist" in answer["error"]
     assert len(v.get(a + "api/cells")["cells"]) == 1
     # the lobby knows
     time.sleep(2.5)
@@ -331,6 +335,32 @@ def test_closing_is_finished_by_the_next_manager(visitors, robodojo, tmp_path):
     after.until(url, "stopped")
     assert not group_alive(run.note["pid"])
     after.server.shutdown()
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_a_run_can_be_closed_whatever_fails(tmp_path, monkeypatch):
+    """A disk that takes nothing any more keeps nobody from it; and after any other trouble it can be closed again."""
+    def full(*args):
+        raise OSError(28, "No space left on device")
+
+    for where, what in ((runs_module, "write_json"), (Run, "judged")):
+        run = Run(tmp_path / what, {"state": "queued"})
+        run.dir.mkdir()
+        run._begin(["sleep", "60"], tmp_path, dict(os.environ), subprocess.DEVNULL)
+        done = threading.Event()
+        run.after = done.set
+        try:
+            with monkeypatch.context() as m:
+                m.setattr(where, what, full)
+                run.stop()
+                assert done.wait(10) and not run.stopping
+            if what != "write_json":  # it did not get that far
+                done.clear()
+                run.stop()
+                assert done.wait(10)
+            assert run.phase() == "stopped" and not group_alive(run.note["pid"])
+        finally:
+            run.end("the test is over")
 
 
 def test_order_of_the_machines(visitors):

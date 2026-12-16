@@ -1,4 +1,4 @@
-"""The episodes on this machine: RoboDojo runs on GPUs with room, followed from start to verdict.
+"""The episodes on this machine: RoboDojo runs on GPUs with room, and sessions with real robots, followed from start to end.
 
 Every episode is RoboDojo's own ``scripts/robodojo.sh eval`` of one layout with the policy SkyRUA, in a
 folder and a process group of its own.  Its policy server holds the episode (:mod:`.worker`) and writes where it
@@ -9,6 +9,9 @@ The phases of a run: queued (its turn to boot has not come, or no GPU has room),
 RoboDojo's verdict), stopping, stopped (ended before a verdict) and failed (it did not come up, or broke off).
 Right before each one boots, the processes and the memory of the GPUs are looked at (:mod:`.cards`); what was seen
 then stays in its folder as ``gpu_check.json``.
+
+A session with a real robot (:class:`RobotRun`) is a process of :mod:`skyrua.real.session`.  It needs no GPU and never
+waits; a robot has one at a time, and the session ends with the manager: nobody could stop the robot otherwise.
 """
 
 from __future__ import annotations
@@ -20,12 +23,18 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
 
+from ..real.client import NoAnswer, ServiceError
+from ..real.kinds import KINDS, going_on
+from ..real.robots import Robot, infos
 from . import score_of
 from .cards import NEEDS_MIB, Cards
+
+CHECKOUT = Path(__file__).resolve().parents[2]
 
 POLICY = "SkyRUA"
 #: RAM one episode needs (GB).
@@ -37,11 +46,25 @@ BOOTING = 3
 BOOT_LIMIT_S, LINGER_S = 900.0, 60.0
 #: How long a queued run waits for room.
 QUEUE_LIMIT_S = 900.0
+#: A robot's session that has not stopped its motion this long after it was told to may hang: the manager tells the robot (s).
+HANGS_S = 2.0
 ENDED = ("over", "stopped", "failed")
 
 
 class NoRoom(Exception):
     """This machine can take no further episode now."""
+
+
+class InUse(Exception):
+    """The robot has a session already."""
+
+    def __init__(self, run: "RobotRun"):
+        super().__init__(f"{run.note['robot']} is in use: {run.name}")
+        self.run = run
+
+
+class NotStarted(Exception):
+    """A session with a robot could not be begun (why); the robot is as free as before."""
 
 
 def boot_id() -> str:
@@ -88,8 +111,20 @@ def write_json(path: Path, data: dict) -> None:
     os.replace(tmp, path)
 
 
+def quiet_env(secrets: set[str] = frozenset()) -> dict[str, str]:
+    """This program's environment for another: no screen, no proxies, and no secrets (``secrets``: more names of such), as
+    a run needs none."""
+    return {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "XAUTHORITY") and k not in secrets
+            and not re.search("proxy|key|token|secret|password", k, re.I)}
+
+
 class Run:
     """One RoboDojo evaluation of one layout."""
+
+    log = "robodojo.log"  # what its processes print
+    cams = ("head", "left_wrist", "right_wrist")
+    #: how long it may take to come up, to end when it is asked to, and to say how it stands
+    boot_limit_s, patience_s, answer_s = BOOT_LIMIT_S, 12.0, 15.0
 
     def __init__(self, folder: Path, note: dict):
         self.dir, self.name, self.note = folder, folder.name, note
@@ -102,6 +137,7 @@ class Run:
         self.over_at: float | None = None
         self.gone = False  # its process group has ended (and must not be signalled any more)
         self.stopping = False
+        self.saving = threading.Lock()
 
     # -- the process -------------------------------------------------------------------------------
     @property
@@ -109,12 +145,16 @@ class Run:
         return str(self.note.get("state", "failed"))
 
     def save(self, **changes) -> None:
-        self.note.update(changes)
-        write_json(self.dir / "run.json", self.note)
+        """Note it, also for the next manager; a disk that takes nothing any more keeps nobody from ending the run."""
+        with self.saving:
+            self.note.update(changes)
+            try:
+                write_json(self.dir / "run.json", self.note)
+            except (OSError, ValueError) as exc:
+                print(f"[board] {self.name}: run.json is not written: {exc}", flush=True)
 
-    def launch(self, robodojo: Path, settings: dict[str, str]) -> None:
-        env = {k: v for k, v in os.environ.items()  # no screen, no proxies, and no secrets: the board needs none
-               if k not in ("DISPLAY", "XAUTHORITY") and not re.search("proxy|key|token|secret|password", k, re.I)}
+    def launch(self, robodojo: Path, settings: dict[str, str], secrets: set[str] = frozenset()) -> None:
+        env = quiet_env(secrets)
         env.update(ROBODOJO_LAYOUT_IDS=str(self.note["layout"]), SKYRUA_BOARD_DIR=str(self.dir),
                    SKYRUA_RESULT_DIR=str(self.dir), SKYRUA_STEP_LIMIT=str(self.note["step_limit"]), **settings)
         gpu = str(self.note["gpu"])
@@ -122,9 +162,12 @@ class Run:
                    "--task", self.note["task"], "--ckpt", "no-checkpoint", "--policy-env", env["POLICY_ENV"],
                    "--eval-env", env["EVAL_ENV"], "--env-cfg", "arx_x5", "--action-type", "joint",
                    "--seed", str(self.note["seed"]), "--policy-gpu", gpu, "--env-gpu", gpu, "--eval-num", "1"]
-        with open(self.dir / "robodojo.log", "wb") as out:
-            self.process = subprocess.Popen(command, cwd=robodojo, env=env, stdout=out, stderr=subprocess.STDOUT,
-                                            stdin=subprocess.DEVNULL, start_new_session=True)
+        self._begin(command, robodojo, env, subprocess.DEVNULL)
+
+    def _begin(self, command: list[str], folder: Path, env: dict[str, str], stdin: int) -> None:
+        with open(self.dir / self.log, "wb") as out:
+            self.process = subprocess.Popen(command, cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT, stdin=stdin,
+                                            start_new_session=True)
         pid = self.process.pid
         self.save(state="started", pid=pid, ticks=start_ticks(pid), boot=boot_id(), started=time.time(), command=command)
 
@@ -160,7 +203,7 @@ class Run:
         if not self.alive():
             return
         pgid = int(self.note["pid"])
-        for sig, patience in ((signal.SIGTERM, 12.0), (signal.SIGKILL, 8.0)):
+        for sig, patience in ((signal.SIGTERM, self.patience_s), (signal.SIGKILL, 8.0)):
             if not self.alive():
                 break
             print(f"[board] {sig.name} to process group {pgid} of {self.name} ({why}): {members(pgid)}", flush=True)
@@ -179,14 +222,17 @@ class Run:
         if self.state_of_note in ENDED or self.stopping:
             return
         self.stopping = True
-        self.save(ending=True)  # the next manager finishes it, should this one be ended in between
         threading.Thread(target=self._stop, name=f"stop {self.name}", daemon=True).start()
+        self.save(ending=True)  # the next manager finishes it, should this one be ended in between
 
     def _stop(self) -> None:
-        judged = self.judged()
-        self.end("stopped by hand")
-        self.save(state="over" if judged else "stopped", ended=time.time())
-        self.stopping = False
+        try:
+            judged = self.judged()
+            self.end("stopped by hand")
+            self.save(state="over" if judged else "stopped", ended=time.time())
+        finally:
+            self.stopping = False
+            self.after()
 
     # -- the episode's server ----------------------------------------------------------------------
     def connect(self) -> dict | None:
@@ -230,22 +276,22 @@ class Run:
             self.brief = json.loads(data)
 
     def state(self, rev: int, wait: float) -> dict | None:
-        data = self._get(f"/state?rev={rev}&wait={wait:.1f}", wait + 15) if self.alive() else None
+        data = self._get(f"/state?rev={rev}&wait={wait:.1f}", wait + self.answer_s) if self.alive() else None
         if data is not None:
             self.last = json.loads(data)
         elif not self.alive() or self.last is None:
             self.last = self._final() or self.last
         return self.last
 
-    def frame(self, cam: str, query: str = "") -> bytes | None:
+    def frame(self, cam: str, query: str = "") -> tuple[int, bytes, str]:
+        """The answer to whoever asks for a camera's picture; after the episode, the last one that was recorded."""
         data = self._get(f"/frame/{cam}.jpg?{query}", 10.0) if self.alive() else None
-        if data is not None:
-            return data
-        record = self.record()
+        record = self.record() if data is None else None
         for name in (f"final_{cam}.jpg", f"start_{cam}.jpg") if record is not None else ():
             if (record / "frames" / name).exists():
-                return (record / "frames" / name).read_bytes()
-        return None
+                data = (record / "frames" / name).read_bytes()
+                break
+        return (404, b"", "image/jpeg") if data is None else (200, data, "image/jpeg")
 
     def cells(self) -> dict:
         """The code run so far; after the episode, as it was recorded."""
@@ -293,6 +339,13 @@ class Run:
         """RoboDojo has given its verdict (or the episode ended without one)."""
         return (self.last or {}).get("phase") == "over" or self.brief.get("phase") == "over" or self._read("result.json") is not None
 
+    def outcome(self) -> dict:
+        """How it ended, when its processes have gone by themselves (for ``run.json``)."""
+        return {"state": "over"} if self.judged() else {"state": "failed", "why": self.note.get("why") or "broke off"}
+
+    def after(self) -> None:
+        """Its processes have gone: what is left to be done."""
+
     def phase(self) -> str:
         state = self.state_of_note
         if state in ("queued", *ENDED):
@@ -307,7 +360,7 @@ class Run:
 
     def tail(self, lines: int = 4) -> str:
         try:
-            with open(self.dir / "robodojo.log", "rb") as f:
+            with open(self.dir / self.log, "rb") as f:
                 f.seek(0, os.SEEK_END)
                 f.seek(max(0, f.tell() - 6000))
                 text = f.read().decode("utf-8", "ignore")
@@ -344,18 +397,155 @@ class Run:
         return self._kept
 
 
-class Machine:
-    """The GPUs of this machine, and the runs on them."""
+class RobotRun(Run):
+    """One session with a real robot."""
 
-    def __init__(self, name: str, root: Path, robodojo: Path, gpus: list[int], per_gpu: int, max_runs: int,
-                 spare_ram_gb: float, settings: dict[str, str]):
-        self.name, self.root, self.robodojo = name, root, robodojo
+    log = "robot.log"
+    boot_limit_s, patience_s, answer_s = 90.0, 25.0, 3.0
+
+    def __init__(self, folder: Path, note: dict, robot: Robot | None):
+        super().__init__(folder, note)
+        self.robot = robot  # None when this manager does not know it (any more)
+        self.cams = tuple(KINDS[note["kind"]].cameras) if note.get("kind") in KINDS else ()
+        self.seeing, self.seeing_to = False, threading.Lock()  # the motion it left behind is being stopped
+        self.silent = False  # it did not answer when it was asked last
+
+    def launch(self, settings: dict[str, str], secrets: set[str]) -> None:
+        robot = self.robot
+        write_json(self.dir / "robot.json", {"name": robot.name, "kind": robot.kind.name, "url": robot.url,
+                                             "speed_m_s": robot.speed_m_s, "instruction": self.note["instruction"]})
+        # (numpy would take every core for its products, and its huge pages can hold it up for seconds where memory is in pieces)
+        env = {**dict.fromkeys(("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"), "2"), "NUMPY_MADVISE_HUGEPAGE": "0",
+               **quiet_env(secrets),
+               "SKYRUA_BOARD_DIR": str(self.dir), "SKYRUA_ROBOT_TOKEN": robot.token(), **settings}
+        # the session ends when this pipe does
+        self._begin([sys.executable, "-m", "skyrua.real.session"], CHECKOUT, env, subprocess.PIPE)
+        threading.Thread(target=self._follow, name=f"follow {self.name}", daemon=True).start()
+
+    def _follow(self) -> None:
+        self.process.wait()
+        self.after()  # at once: an arm may be moving
+
+    def _ended(self) -> dict | None:
+        try:
+            return json.loads((self.dir / "ended.json").read_text())
+        except (OSError, ValueError):
+            return None
+
+    def judged(self) -> bool:
+        """It has ended in order (no robot is judged)."""
+        return (self.last or {}).get("phase") == "over" or self.brief.get("phase") == "over" or self._ended() is not None
+
+    def outcome(self) -> dict:
+        ended = self._ended()
+        if ended is None:
+            return {"state": "failed", "why": self.note.get("why") or {"zh": "会话意外中断", "en": "the session broke off"}}
+        if ended["ended"] == "error":
+            return {"state": "failed", "why": {"zh": ended.get("zh"), "en": ended.get("en")}}
+        return {"state": "stopped" if ended["ended"] == "closed" else "over"}
+
+    def end(self, why: str) -> None:
+        late = threading.Timer(HANGS_S, self.after)  # a session that hangs does not stop its motion
+        late.start()
+        super().end(why)
+        late.cancel()
+
+    def after(self) -> None:
+        """A session that was killed, or hangs, in the middle of a motion leaves its plan behind: the robot is told to stop."""
+        with self.seeing_to:
+            if self.robot is None or self.seeing:
+                return
+            try:
+                plan = (self.dir / "moving").read_text()
+            except FileNotFoundError:
+                return
+            self.seeing = True
+        threading.Thread(target=self._see_to_motion, args=(plan,), name=f"stop {self.robot.name}", daemon=True).start()
+
+    def moving(self) -> bool:
+        return (self.dir / "moving").exists()
+
+    def has_it(self) -> bool:
+        """The robot is this run's, or still has to be stopped after it."""
+        if self.seeing or self.state_of_note in ENDED:
+            return self.seeing
+        return self.state_of_note != "started" or self.stopping or self.alive() or self.moving()
+
+    def _see_to_motion(self, plan: str) -> None:
+        print(f"[board] {self.name} has left its motion {plan}, which runs or was about to: stopping it", flush=True)
+        told = False
+        while True:
+            try:
+                status = self.robot.client.state()
+                # (an empty note was cut off as it was written: then nothing is taken for somebody else's)
+                others = plan and going_on(status) and status["execution"].get("id") not in (None, plan)
+                if others or told and not going_on(status):
+                    break
+                self.robot.client.cancel()
+                told = True
+            except Exception as exc:  # noqa: BLE001 - it goes on until the robot stands still
+                if not told:
+                    print(f"[board] {self.robot.name}: {exc}; trying again", flush=True)
+                time.sleep(1.0)
+            time.sleep(0.2)
+        (self.dir / "moving").unlink(missing_ok=True)
+        print(f"[board] {self.robot.name}: that motion has ended", flush=True)
+        self.seeing = False
+
+    def halt(self) -> dict:
+        """Stop the robot without its session, which has gone, is being closed or does not answer.  Whether the robot stands
+        still then, and is held, is not known here."""
+        zh, en = {"running": ("会话没有应答", "The session does not answer"),
+                  "stopping": ("会话正在关闭", "The session is being closed")}.get(self.phase(), ("会话已经结束", "The session has ended"))
+        try:
+            self.robot.client.cancel()
+            return {"ok": True, "moving": None, "held": None,
+                    "zh": f"{zh}；看板已直接向机器人发出「停」。手臂如果还在动，请按机器人旁边的急停。",
+                    "en": f"{en}; the board has told the robot to stop. If the arms still move, press the emergency stop at the "
+                          "robot."}
+        except (NoAnswer, ServiceError, AttributeError, ValueError) as exc:
+            return {"ok": False, "moving": None, "held": None, "error": str(exc), "zh": "停止没有送到！请按机器人旁边的急停。",
+                    "en": "Stop did NOT get through: press the emergency stop at the robot."}
+
+    def _get(self, path: str, timeout: float):
+        data = super()._get(path, timeout)
+        self.silent = data is None and self.worker is not None
+        return data
+
+    def frame(self, cam: str, query: str = "") -> tuple[int, bytes, str]:
+        # while the session lives, no picture (and why) is better than an old one: what is clicked in it moves a real arm
+        return self.ask("GET", f"/frame/{cam}.jpg?{query}", timeout=10.0) if self.alive() else super().frame(cam, query)
+
+    def info(self) -> dict:
+        out = super().info()
+        out.update({k: self.note.get(k) for k in ("robot", "kind", "instruction")}, cams=list(self.cams))
+        out["begun"] = self.connect() is not None  # (it was connected to the robot)
+        out["left_moving"] = out["phase"] in ENDED and self.moving()
+        if out["phase"] == "over":
+            out["report"] = (self._ended() or {}).get("report") or (self.last or {}).get("report")
+        elif out["phase"] == "running":
+            out.update({k: self.brief.get(k) for k in ("moving", "held", "lost", "simulated", "read_only")}, silent=self.silent)
+        elif out["phase"] == "failed" and not out.get("why"):
+            out["why"] = self.outcome().get("why")  # it has only just ended
+        return out
+
+
+class Machine:
+    """The GPUs of this machine and the runs on them; its robots and the sessions with them."""
+
+    def __init__(self, name: str, root: Path, robodojo: Path | None, gpus: list[int], per_gpu: int, max_runs: int,
+                 spare_ram_gb: float, settings: dict[str, str], robots: dict[str, Robot] | None = None):
+        self.name, self.root, self.robodojo = name, root, robodojo  # (None: robots only)
+        self.robots = robots or {}
+        self.secrets = {robot.token_env for robot in self.robots.values()}
         self.cards, self.max_runs, self.spare_ram_gb = Cards(gpus, per_gpu), max_runs, spare_ram_gb
         self.settings = settings  # environment of the episodes
         self.lock = threading.RLock()
         self.runs: dict[str, Run] = {}
         root.mkdir(parents=True, exist_ok=True)
         self._find()
+        for robot in self.robots.values():
+            robot.watch()
         threading.Thread(target=self._watch, name="runs", daemon=True).start()
 
     def _find(self) -> None:
@@ -368,7 +558,7 @@ class Machine:
             note.setdefault("created", path.stat().st_mtime)
             note.setdefault("machine", self.name)
             note.setdefault("state", "started")
-            run = Run(path.parent, note)
+            run = RobotRun(path.parent, note, self.robots.get(note["robot"])) if note.get("robot") else Run(path.parent, note)
             if run.state_of_note == "started":
                 run.adopt()
                 if run.alive():
@@ -377,6 +567,8 @@ class Machine:
                         run.stop()
                 else:
                     self._settle(run)
+            elif run.state_of_note in ENDED:
+                run.after()
             elif run.state_of_note == "queued" and time.time() - note["created"] > QUEUE_LIMIT_S:
                 run.save(state="stopped", ended=time.time())
             self.runs[run.name] = run
@@ -385,14 +577,22 @@ class Machine:
     def active(self) -> list[Run]:
         return [r for r in list(self.runs.values()) if r.state_of_note not in ENDED]
 
+    def simulators(self) -> list[Run]:
+        """The active runs that need a GPU and memory."""
+        return [r for r in self.active() if not isinstance(r, RobotRun)]
+
     def room(self, max_age: float = 10.0) -> list[dict]:
         """Per GPU: its memory, who is on it and how many more episodes it takes."""
+        if self.robodojo is None:
+            return []
         with self.lock:
-            return self.cards.look({int(r.note["pid"]): int(r.note["gpu"]) for r in self.active() if r.note.get("pid")}, max_age)
+            return self.cards.look({int(r.note["pid"]): int(r.note["gpu"]) for r in self.simulators() if r.note.get("pid")}, max_age)
 
     def slots(self, room: list[dict]) -> tuple[int, str]:
         """How many more episodes this machine takes now, and why none when it takes none."""
-        active = self.active()
+        if self.robodojo is None:
+            return 0, "no RoboDojo here"
+        active = self.simulators()
         waiting = sum(r.state_of_note == "queued" for r in active)  # they will take some of that room
         booting = sum(r.phase() == "starting" for r in active)
         load, cpus, ram = os.getloadavg()[0], os.cpu_count() or 1, ram_free_gb()
@@ -409,7 +609,8 @@ class Machine:
     def info(self) -> dict:
         room = self.room()
         slots, why = self.slots(room)
-        return {"name": self.name, "slots": slots, "why": why, "max": self.max_runs, "active": len(self.active()),
+        return {"name": self.name, "slots": slots, "why": why, "max": self.max_runs, "active": len(self.simulators()),
+                "robodojo": self.robodojo is not None,
                 "per_gpu": self.cards.per_gpu, "needs": NEEDS_MIB, "load": round(os.getloadavg()[0]), "cpus": os.cpu_count(),
                 "gpus": [{k: g[k] for k in ("gpu", "free", "total", "mine", "evals", "programs", "slots")} for g in room]}
 
@@ -420,25 +621,64 @@ class Machine:
             if slots < 1:
                 raise NoRoom(f"{self.name} takes no further episode now: {why}")
             created = time.time()
-            base = f"{self.name}_{time.strftime('%m%d-%H%M%S', time.localtime(created))}_{task}_s{seed}_l{layout}"
-            for k in range(1, 100):
-                folder = self.root / (base if k == 1 else f"{base}_{k}")
-                try:
-                    folder.mkdir(parents=True)
-                    break
-                except FileExistsError:
-                    continue
-            run = Run(folder, {"machine": self.name, "task": task, "seed": seed, "layout": layout, "gpu": None,
-                               "step_limit": step_limit, "created": created, "state": "queued"})
+            run = Run(self._folder(created, f"{task}_s{seed}_l{layout}"),
+                      {"machine": self.name, "task": task, "seed": seed, "layout": layout, "gpu": None,
+                       "step_limit": step_limit, "created": created, "state": "queued"})
             run.save()
             self.runs[run.name] = run
             self._launch()
             return run
 
+    def _folder(self, created: float, what: str) -> Path:
+        """A new folder for a run."""
+        base = f"{self.name}_{time.strftime('%m%d-%H%M%S', time.localtime(created))}_{what}"
+        for k in range(1, 100):
+            folder = self.root / (base if k == 1 else f"{base}_{k}")
+            try:
+                folder.mkdir(parents=True)
+                return folder
+            except FileExistsError:
+                continue
+        raise NoRoom(f"there are too many runs called {base}")
+
+    def session_with(self, robot: str) -> RobotRun | None:
+        """The run that has a robot now."""
+        return next((r for r in list(self.runs.values()) if isinstance(r, RobotRun) and r.note["robot"] == robot and r.has_it()), None)
+
+    def start_robot(self, name: str, instruction: str) -> RobotRun:
+        """Begin a session with a robot; InUse when it has one, NotStarted when that fails."""
+        with self.lock:
+            there = self.session_with(name)
+            if there is not None:
+                raise InUse(there)
+            created, robot, run = time.time(), self.robots[name], None
+            try:
+                run = RobotRun(self._folder(created, name), {
+                    "machine": self.name, "robot": name, "kind": robot.kind.name, "task": name, "instruction": instruction,
+                    "created": created, "state": "starting"}, robot)
+                self.runs[run.name] = run
+                run.launch(self.settings, self.secrets)
+            except Exception as exc:  # noqa: BLE001 - whatever it is, the robot is free again
+                why = f"{type(exc).__name__}: {exc}"
+                if run is not None:
+                    run.end(why)
+                    run.save(state="failed", ended=time.time(), why=why)
+                raise NotStarted(why) from None
+            print(f"[board] started {run.name}, process group {run.note['pid']}", flush=True)
+            return run
+
+    def robots_info(self) -> list[dict]:
+        out = []
+        for info in infos(list(self.robots.values())):
+            there = self.session_with(info["name"])
+            out.append({**info, "machine": self.name, "run": there.name if there else None,
+                        "url": f"/s/{there.name}/" if there else None})
+        return out
+
     def _launch(self) -> None:
         """Boot the queued runs whose turn it is, each on the GPU that has most room at that moment."""
         with self.lock:
-            active = self.active()
+            active = self.simulators()
             booting = sum(r.phase() == "starting" for r in active)
             for run in sorted((r for r in active if r.state_of_note == "queued"), key=lambda r: r.note["created"]):
                 room = self.room(2.0) if booting < BOOTING else []
@@ -446,9 +686,9 @@ class Machine:
                 if best is None:
                     return  # it waits
                 run.note["gpu"] = best["gpu"]
-                write_json(run.dir / "gpu_check.json", {"at": time.time(), "gpu": best["gpu"], "gpus": room})
                 try:
-                    run.launch(self.robodojo, self.settings)
+                    write_json(run.dir / "gpu_check.json", {"at": time.time(), "gpu": best["gpu"], "gpus": room})
+                    run.launch(self.robodojo, self.settings, self.secrets)
                 except (OSError, KeyError) as exc:
                     run.save(state="failed", ended=time.time(), why=f"{type(exc).__name__}: {exc}")
                     continue
@@ -461,9 +701,9 @@ class Machine:
     def _settle(self, run: Run) -> None:
         """Its processes have gone: how did it end?"""
         if run.state_of_note == "started" and not run.stopping:
-            judged = run.judged()
-            run.save(state="over" if judged else "failed", ended=time.time(), **({} if judged else {"why": run.note.get("why") or "broke off"}))
+            run.save(ended=time.time(), **run.outcome())
             print(f"[board] {run.name}: {run.state_of_note}", flush=True)
+            run.after()
 
     def _tend(self, run: Run) -> None:
         now = time.time()
@@ -486,8 +726,8 @@ class Machine:
             run.over_at = run.over_at or now
             if now - run.over_at > LINGER_S:  # Isaac Sim can take minutes to leave: the GPU is wanted
                 run.end("the episode is over")
-        elif phase == "starting" and now - run.note["started"] > BOOT_LIMIT_S:
-            run.note["why"] = f"did not come up in {BOOT_LIMIT_S / 60:.0f} minutes"
+        elif phase == "starting" and now - run.note["started"] > run.boot_limit_s:
+            run.note["why"] = f"did not come up in {run.boot_limit_s / 60:.3g} minutes"
             run.end("did not come up")
 
     def _watch(self) -> None:

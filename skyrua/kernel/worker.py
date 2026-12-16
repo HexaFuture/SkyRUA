@@ -92,12 +92,13 @@ def _help(obj=None):
 
 
 class Worker:
-    def __init__(self, conn: Connection, workspace: Path, cpu_s: float):
+    def __init__(self, conn: Connection, workspace: Path, cpu_s: float, robot: str):
+        import importlib
         import math
 
         import numpy as np
 
-        from ..robot.proxy import Blocked, Dropped, NotExecuted, Robot, RobotError
+        from ..robot.proxy import Blocked, Dropped, NotExecuted, RobotError
         from ..robot.results import NotFound
         from . import wire
 
@@ -108,10 +109,12 @@ class Worker:
         self.call_id = 0
         self.calling = False  # between a robot call's request and its answer
         self.held: BaseException | None = None  # what a signal would have raised there: it comes after the answer
+        module, _, name = robot.partition(":")
         kinds = (RobotError, NotExecuted, Blocked, Dropped, NotFound)
         self.errors = {kind.__name__: kind for kind in (*kinds, ValueError, TypeError)}
         self.ns = {"__name__": "__cell__", "__builtins__": {**cell_builtins(workspace), "help": _help},
-                   "robot": Robot(self._rpc), "np": np, "math": math, **{kind.__name__: kind for kind in kinds}}
+                   "robot": getattr(importlib.import_module(module), name)(self._rpc), "np": np, "math": math,
+                   **{kind.__name__: kind for kind in kinds}}
 
     # -- robot calls -----------------------------------------------------------------------------
     def _rpc(self, name, args, kwargs):
@@ -230,7 +233,8 @@ def _cell_traceback(exc: BaseException) -> str:
 
 
 def main(argv: list[str]) -> None:
-    """argv: the socket's number, the workspace, the folder this package is in, the computing time of a cell (s)."""
+    """argv: the socket's number, the workspace, the folder this package is in, the computing time of a cell (s), the
+    class of ``robot`` (module:name)."""
     conn, workspace, root, cpu_s = Connection(int(argv[0])), Path(argv[1]), Path(argv[2]), float(argv[3])
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # the host interrupts cells, never the loop
     end_with_host()
@@ -253,6 +257,6 @@ def main(argv: list[str]) -> None:
         cv2.setNumThreads(2)
     except Exception:  # noqa: BLE001
         pass
-    worker = Worker(conn, workspace, cpu_s)
+    worker = Worker(conn, workspace, cpu_s, argv[4])
     worker.wire.tell(conn, "ready", os.getpid(), locked, note)
     worker.serve()

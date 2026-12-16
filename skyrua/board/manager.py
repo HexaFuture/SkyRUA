@@ -13,18 +13,25 @@ unless told otherwise.  Other addresses need ``--key-file``: every visitor then 
     GET  /api/tasks                     the tasks (step limits, how many layouts each seed has) and RoboDojo's
                                         capability dimensions they belong to
     GET  /api/task?name=stack_blocks    one of them, with its official description and how it is scored
-    GET  /api/runs                      the machines (and their room) and the episodes
-    POST /api/start                     {"task": "stack_blocks", "seed": 0, "layout": 0, "count": 1, "machine": "auto"}
-    GET  /api/prompt                    the prompt for writing code (?quick=1&lang=zh: on one screen)
+    GET  /api/runs                      the machines (and their room), the real robots and the episodes
+    POST /api/start                     {"task": "stack_blocks", "seed": 0, "layout": 0, "count": 1, "machine": "auto"},
+                                        or a session with a real robot: {"robot": "piper-x", "instruction": "..."}
+    GET  /api/prompt                    the prompt for writing code (?quick=1&lang=zh: on one screen; ?kind=urai or franka:
+                                        for a real robot, where the board has RoboDojo too or both kinds)
     GET  /api/help                      how to use the page and these requests, for a person or an agent (?lang=zh)
 
-    GET  /s/<run>/api/state?rev=N&wait=S    the run and its episode (worker.py); answers when something is newer than N
-    GET  /s/<run>/api/frame/<cam>.jpg       the latest picture (?small=1, ?fast=1: fewer bytes)
+    GET  /s/<run>/api/prompt, .../api/help  the same two, for that run's robot
+    GET  /s/<run>/api/state?rev=N&wait=S    the run and its episode (episode.py); answers when something is newer than N
+    GET  /s/<run>/api/frame/<cam>.jpg       the latest picture (?small=1, ?fast=1: fewer bytes; ?any=1, with a real robot:
+                                            however old it is)
     GET  /s/<run>/api/cells                 the code run so far and its output; its pictures: .../picture/<n>.jpg
     POST /s/<run>/api/code                  {"code": "..."}: run Python in the episode, answered when it is done
                                             ("wait": false: at once)
-    POST /s/<run>/api/halt                  stop the code that is running
-    POST /s/<run>/api/finish                end the episode; RoboDojo judges the scene as it is
+    POST /s/<run>/api/halt                  stop the code that is running, and a real robot's motion ({"hold": true}: no code
+                                            moves it again before .../go_on)
+    POST /s/<run>/api/go_on                 a real robot that was stopped, or stopped itself, may be moved again
+    POST /s/<run>/api/finish                end the episode; RoboDojo judges the scene as it is (with a real robot nobody
+                                            does: {"done": true or false, "note": "..."})
     POST /s/<run>/api/stop                  close the run without a verdict and free its GPU
 """
 
@@ -49,13 +56,12 @@ from typing import Any, Callable
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 from ..kernel.host import check as check_sandbox
+from ..real.robots import robots_of
 from . import prompt
-from .runs import POLICY, Machine, NoRoom, Run, description_of, groups_of, tasks_of
+from .runs import (CHECKOUT, HANGS_S, POLICY, InUse, Machine, NoRoom, NotStarted, RobotRun, Run, description_of, groups_of,
+                   tasks_of)
 
-HERE = Path(__file__).resolve().parent
-CHECKOUT = HERE.parents[1]
-STATIC = HERE / "static"
-CAMS = ("head", "left_wrist", "right_wrist")
+STATIC = Path(__file__).resolve().parent / "static"
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 #: A page takes scripts and pictures from this server only, and shows in no other site's frame.
 HTML = "text/html; charset=utf-8"
@@ -65,9 +71,20 @@ HTML_HEADERS = {"Content-Security-Policy": "default-src 'self'; img-src 'self' d
 #: The longest a cell may take (the kernel stops it at 30 minutes), and how often an answer that waits for one
 #: shows a sign of life: relays on the way cut connections on which nothing moves for half a minute.
 CODE_LIMIT_S, HEARTBEAT_S = 1830.0, 10.0
+#: How long a robot's session may take to answer a Stop: a little longer than it needs to find that the robot cannot be
+#: reached, and well below the 9 s for which the page waits (s).
+HALT_S = 5.5
+#: How long the goal of a session with a robot may be (characters).
+GOAL_MAX = 2000
 MACHINE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]*")
 RUN_NAME = re.compile(MACHINE_NAME.pattern + r"_[A-Za-z0-9_-]+")
+ROBOTS = CHECKOUT / "config/robots.json"
 GONE = (OSError, http.client.HTTPException)
+
+
+def refusal(zh: str, en: str, code: int = 200, **more) -> tuple[dict, int]:
+    """No, for people to read in both languages, and its HTTP status."""
+    return {"ok": False, "error": en, "zh": zh, "en": en, **more}, code
 
 
 class Peer:
@@ -112,10 +129,16 @@ class Peer:
             time.sleep(2.5)
 
     def listing(self) -> dict:
-        """Its machine and runs as last heard (within half a minute)."""
+        """Its machine, robots and runs as last heard; after half a minute without a word its robots only, as out of reach."""
         if self.seen and time.time() - self.seen_at < 30.0:
             return self.seen
-        return {"machines": [{"name": self.name, "slots": 0, "max": 0, "active": 0, "gpus": [], "error": self.error or "not heard yet"}],
+        why = self.error or "not heard yet"
+        machine = (self.seen.get("machines") or [{}])[0]
+        lost = {"reachable": False, "error": f"{self.name} does not answer ({why})", "run": None, "url": None}
+        return {"machines": [{"name": self.name, "slots": 0, "max": 0, "active": 0, "gpus": [], "error": why,
+                              "robodojo": machine.get("robodojo", True)}],
+                "robots": [{**{k: robot.get(k) for k in ("name", "machine", "kind", "title", "kind_title", "speed_m_s")}, **lost}
+                           for robot in self.seen.get("robots", [])],
                 "runs": []}
 
 
@@ -129,18 +152,69 @@ class Manager:
         self.order = [n for n in order if n in names] + [n for n in names if n not in order]
 
     def listing(self, local: bool) -> dict:
-        out = {"machines": [self.machine.info()], "runs": self.machine.listing()}
+        out = {"machines": [self.machine.info()], "robots": self.machine.robots_info(), "runs": self.machine.listing()}
         if not local:
             for peer in self.peers.values():
                 theirs = peer.listing()
                 out["machines"] += theirs["machines"]
+                out["robots"] += theirs.get("robots", [])
                 out["runs"] += theirs["runs"]
             out["runs"].sort(key=lambda r: r["created"], reverse=True)
             out["machines"].sort(key=lambda m: self.order.index(m["name"]) if m["name"] in self.order else 99)
         return out
 
+    def robots(self) -> list[tuple[str, str, str]]:
+        """The real robots: each one's name, its kind and its machine."""
+        return [(r.name, r.kind.name, self.machine.name) for r in self.machine.robots.values()] + \
+            [(r["name"], r["kind"], peer.name) for peer in self.peers.values() for r in peer.listing().get("robots", [])]
+
+    def start_robot(self, body: dict) -> tuple[dict, int]:
+        """Begin a session with a real robot; the answer and its HTTP status."""
+        name, goal, where = str(body["robot"]), body.get("instruction"), str(body.get("machine") or "auto")
+        if not isinstance(goal, str) or not goal.strip() or len(goal) > GOAL_MAX:
+            return refusal(f"写下机器人要做什么（instruction，最多 {GOAL_MAX} 个字）",
+                           f"instruction: what the robot is to do, in words (up to {GOAL_MAX} characters)")
+        try:
+            goal.encode()
+        except UnicodeEncodeError:
+            return refusal("目标（instruction）里有半个字符，写不下来", "instruction: there is half a character in it (a lone surrogate)", 400)
+        there = [machine for robot, _, machine in self.robots() if robot == name and where in ("auto", machine)]
+        if not there:
+            return refusal(f"没有机器人 {name!r}" + (f"（{where}）" if where != "auto" else ""),
+                           f"no robot {name!r}" + (f" on {where}" if where != "auto" else ""))
+        if len(there) > 1:
+            return refusal(f"有几台机器都有机器人 {name!r}：用 \"machine\" 说明是哪一台（{'、'.join(there)}）",
+                           f"several machines have a robot {name!r}: say which \"machine\" ({', '.join(there)})")
+        if there[0] != self.machine.name:
+            return self._start_there(self.peers[there[0]], body)
+        try:
+            run = self.machine.start_robot(name, goal.strip()).info()
+        except InUse as exc:
+            if exc.run.seeing:
+                return refusal(f"{name} 的上一个动作还在停：请等一下再开始", f"the last motion of {name} is still being stopped: wait a moment")
+            url = f"/s/{exc.run.name}/"
+            return refusal(f"{name} 正在使用中；它的会话：{url}", f"{name} is in use; its session: {url}", url=url)
+        except NotStarted as exc:
+            return refusal(f"会话没能开始：{exc}", f"the session could not be started: {exc}", 400)
+        return {"ok": True, "runs": [run], "run": run, "url": run["url"]}, 200
+
+    def _start_there(self, peer: Peer, body: dict) -> tuple[dict, int]:
+        """The same for a robot of another machine."""
+        why = peer.error
+        if not why:
+            try:
+                code, data, _ = peer.ask("POST", "/api/start", json.dumps({**body, "machine": peer.name}).encode(), timeout=40.0)
+                return json.loads(data), code
+            except (*GONE, ValueError) as exc:
+                why = f"{type(exc).__name__}: {exc}"
+        return refusal(f"{peer.name} 没有应答（{why}）", f"{peer.name} does not answer ({why})")
+
     def start(self, body: dict) -> dict:
         task = str(body.get("task", ""))
+        if not self.tasks:
+            names = ", ".join(dict.fromkeys(name for name, _, _ in self.robots()))
+            return {"ok": False, "error": "this board has no RoboDojo of its own and starts none of its tasks" + (
+                f"; for a real robot say which \"robot\" ({names}), and in \"instruction\" what it is to do" if names else "")}
         if task not in self.tasks:
             return {"ok": False, "error": f"unknown task {task!r}"}
         try:
@@ -158,6 +232,9 @@ class Manager:
         names = list(self.order) if where == "auto" else [where]
         if any(n not in self.order for n in names):
             return {"ok": False, "error": f"no machine {where!r}; there are: {', '.join(self.order)}"}
+        names = [n for n in names if n == self.machine.name or self.peers[n].listing()["machines"][0].get("robodojo", True)]
+        if not names:
+            return {"ok": False, "error": f"{where} has no RoboDojo"}
         runs, why = [], ""
         for k in range(layout, min(layout + count, have)):
             while names:
@@ -307,6 +384,18 @@ class Handler(BaseHTTPRequestHandler):
     def _is_key(self, given: str) -> bool:
         return bool(given) and hmac.compare_digest(given.encode(), self.manager.key.encode())
 
+    def _prompt(self, kind: str, quick: bool, lang: str) -> None:
+        text = prompt.quick(lang, kind) if quick else prompt.full(kind)
+        self._send(200, text.encode(), "text/plain; charset=utf-8")
+
+    def _help(self, lang: str, run: bool = False, kind: str = "") -> None:
+        """In a run, what belongs to its robot; in the lobby, what there is here."""
+        manager = self.manager
+        here = dict(robodojo=not kind, robots=bool(kind)) if run else \
+            dict(robodojo=bool(manager.tasks) or not manager.robots(), robots=bool(manager.robots()))
+        text = prompt.manual(lang, manager.idle_minutes, **here)
+        self._send(200, text.encode(), "text/plain; charset=utf-8")
+
     # -- requests ----------------------------------------------------------------------------------------
     def do_GET(self) -> None:
         url = urlparse(self.path)
@@ -334,10 +423,18 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/runs":
             return self._json(m.listing(first("local") == "1"))
         if url.path == "/api/prompt":
-            text = prompt.quick(first("lang", "en")) if first("quick") == "1" else prompt.full()
-            return self._send(200, text.encode(), "text/plain; charset=utf-8")
+            kind = first("kind")
+            if not kind and not m.tasks:  # real robots only
+                kinds = {of: name for name, of, _ in m.robots()}
+                if len(kinds) > 1:
+                    which = " or ".join(f"?kind={of} ({name})" for of, name in kinds.items())
+                    return self._refuse(400, f"the robots of this board are of several kinds: add {which}")
+                kind = "".join(kinds)
+            if kind and kind not in prompt.KINDS:
+                return self._refuse(404, f"unknown kind {kind!r}; there are {', '.join(prompt.KINDS)}")
+            return self._prompt(kind, first("quick") == "1", first("lang", "en"))
         if url.path == "/api/help":
-            return self._send(200, prompt.manual(first("lang", "en"), m.idle_minutes).encode(), "text/plain; charset=utf-8")
+            return self._help(first("lang", "en"))
         if not url.path.startswith("/s/"):
             return self._refuse(404, "not found")
         name, _, rest = url.path[len("/s/"):].partition("/")
@@ -353,6 +450,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(*owner.ask("GET", self.path, timeout=45.0))
             except GONE as exc:
                 return self._refuse(502, f"{owner.name} does not answer: {exc}")
+        kind = owner.note.get("kind") or ""
+        if rest == "api/prompt":
+            return self._prompt(kind, first("quick") == "1", first("lang", "en"))
+        if rest == "api/help":
+            return self._help(first("lang", "en"), True, kind)
         if rest == "api/state":
             try:
                 rev, wait = int(first("rev", "-1")), max(0.0, min(20.0, float(first("wait", "0"))))
@@ -365,7 +467,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"run": info, "board": board})
         if rest.startswith("api/frame/") and rest.endswith(".jpg"):
             cam = rest[len("api/frame/"):-len(".jpg")]
-            return self._picture(owner.frame(cam, urlencode({k: first(k) for k in ("small", "fast")})) if cam in CAMS else None)
+            if cam not in owner.cams:
+                return self._refuse(404, f"no camera {cam!r}; there are {', '.join(owner.cams)}")
+            try:
+                return self._send(*owner.frame(cam, urlencode({k: first(k) for k in ("small", "fast", "any")})))
+            except GONE as exc:
+                return self._refuse(502, f"the session does not answer: {exc}")
         if rest == "api/cells":
             return self._json(owner.cells())
         if rest.startswith("api/picture/") and rest.endswith(".jpg"):
@@ -393,10 +500,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._refuse(400, "the body is a JSON object")
         m = self.manager
         if url.path == "/api/start":
-            return self._json(m.start(body))
+            return self._json(*m.start_robot(body)) if body.get("robot") else self._json(m.start(body))
         name, _, rest = url.path[len("/s/"):].partition("/") if url.path.startswith("/s/") else ("", "", "")
         owner = m.owner(name)
-        if owner is None or rest not in ("api/code", "api/halt", "api/finish", "api/stop"):
+        if owner is None or rest not in ("api/code", "api/halt", "api/go_on", "api/finish", "api/stop"):
             return self._refuse(404, "not found" if owner is not None or not name else f"no episode {name!r}")
         if isinstance(owner, Peer):
             path = url.path
@@ -409,14 +516,32 @@ class Handler(BaseHTTPRequestHandler):
         if rest == "api/stop":
             owner.stop()
             return self._json({"ok": True, "run": owner.info()})
-        if owner.phase() != "running":
-            return self._refuse(409, f"the episode is not running: {owner.phase()}")
+        phase = owner.phase()
+        if rest == "api/halt" and isinstance(owner, RobotRun) and phase != "starting":
+            return self._halt(owner, phase, raw or b"{}")
+        if phase != "running":
+            return self._refuse(409, f"the episode is not running: {phase}")
         if rest == "api/code":
             return self._slowly(lambda: owner.ask("POST", "/code", raw or b"{}", timeout=CODE_LIMIT_S))
         try:
             self._send(*owner.ask("POST", rest[len("api"):], raw or b"{}", timeout=30.0))
         except GONE as exc:
             self._refuse(502, f"the episode does not answer: {exc}")
+
+    def _halt(self, run: RobotRun, phase: str, body: bytes) -> None:
+        """Stop a robot: its session does it, or the manager when that is being closed, has ended or does not answer."""
+        if phase == "running":
+            late = threading.Timer(HANGS_S, run.halt)  # the session may hang: its motion goes on meanwhile
+            late.start()
+            try:
+                answer = run.ask("POST", "/halt", body, timeout=HALT_S)
+            except GONE:
+                pass
+            else:
+                return self._send(*answer)
+            finally:
+                late.cancel()
+        self._json(run.halt())
 
 
 class Server(ThreadingHTTPServer):
@@ -461,6 +586,16 @@ def key_of(path: str) -> str:
     return key
 
 
+def settings_of_robodojo() -> Path | None:
+    """The RoboDojo checkout that config/env.sh names; None when it names none."""
+    if not os.environ.get("ROBODOJO_ROOT"):
+        return None
+    missing = [name for name in ("POLICY_ENV", "EVAL_ENV") if not os.environ.get(name)]
+    if missing:
+        raise SystemExit(f"{', '.join(missing)}: not set (config/env.sh; scripts/board.sh reads it)")
+    return Path(os.environ["ROBODOJO_ROOT"])
+
+
 def check_robodojo(robodojo: Path, tasks: dict[str, dict]) -> None:
     """Is RoboDojo there as the episodes need it?  Ends the program with what to do when it is not."""
     if not (robodojo / "scripts/robodojo.sh").is_file():
@@ -486,6 +621,8 @@ def main() -> None:
     p.add_argument("--peers", default="", help="managers on other machines: name=http://host:port,...")
     p.add_argument("--order", default="", help="the machines in the order in which new episodes fill them (default: this one first)")
     p.add_argument("--key-file", default="", help="the key visitors need (made when the file is not there)")
+    p.add_argument("--robots", default="", help="the file that names this machine's real robots (default: config/robots.json, "
+                   "when it is there)")
     p.add_argument("--results", default=str(CHECKOUT / "results"), help="where the episodes leave their records")
     p.add_argument("--idle-minutes", type=float, default=60.0, help="an episode in which no code runs for this long ends")
     args = p.parse_args()
@@ -495,13 +632,14 @@ def main() -> None:
         raise SystemExit("an address that others can reach needs --key-file: this page runs code and simulators")
     if not MACHINE_NAME.fullmatch(args.name):
         raise SystemExit("--name: letters, digits, - and .")
-    missing = [name for name in ("ROBODOJO_ROOT", "POLICY_ENV", "EVAL_ENV") if not os.environ.get(name)]
-    if missing:
-        raise SystemExit(f"{', '.join(missing)}: not set (config/env.sh; scripts/board.sh reads it)")
-    robodojo = Path(os.environ["ROBODOJO_ROOT"])
-    tasks = tasks_of(robodojo)
-    check_robodojo(robodojo, tasks)
+    robodojo = settings_of_robodojo()
+    tasks = tasks_of(robodojo) if robodojo else {}
+    if robodojo:
+        check_robodojo(robodojo, tasks)
     try:
+        robots = robots_of(args.robots or (str(ROBOTS) if ROBOTS.exists() else ""))
+        if not robodojo and not robots and not args.peers:
+            raise ValueError("nothing to work with: set ROBODOJO_ROOT (config/env.sh), or name a real robot in config/robots.json")
         print(f"[board] the sandbox for the code: {check_sandbox()}", flush=True)
         peers = [Peer(name.strip(), url.strip(), key)
                  for name, _, url in (x.partition("=") for x in args.peers.split(",") if x.strip())]
@@ -510,11 +648,13 @@ def main() -> None:
         raise SystemExit(str(exc)) from None
     settings = {"SKYRUA_IDLE_LIMIT_S": str(60.0 * args.idle_minutes)}
     machine = Machine(args.name, Path(args.results).resolve(), robodojo, gpus, args.per_gpu, args.max_runs, args.spare_ram,
-                      settings)
+                      settings, robots)
     manager = Manager(machine, peers, tasks, key, [n.strip() for n in args.order.split(",") if n.strip()], hosts,
                       args.idle_minutes)
     handler = type("BoundHandler", (Handler,), {"manager": manager})
-    print(f"[board] {args.name}: {len(manager.tasks)} tasks, results in {machine.root}"
+    print(f"[board] {args.name}: {len(manager.tasks)} tasks, "
+          + (f"robots {', '.join(f'{r.name} ({r.kind.name}, {r.url})' for r in robots.values())}, " if robots else "")
+          + f"results in {machine.root}"
           + (f"; visitors need the key in {args.key_file}" if key else ""), flush=True)
     for host in hosts:
         threading.Thread(target=serve, args=(host, args.port, handler), name=f"http {host}", daemon=True).start()
@@ -523,7 +663,8 @@ def main() -> None:
         signal.signal(sig, lambda *_: ending.set())
     while not ending.wait(3600):
         pass
-    print("[board] the manager ends; running episodes go on and are found again by the next one", flush=True)
+    print("[board] the manager ends; running episodes go on and are found again by the next one"
+          + ("; the robots' sessions end with it" if robots else ""), flush=True)
 
 
 if __name__ == "__main__":

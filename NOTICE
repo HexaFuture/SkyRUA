@@ -1,7 +1,8 @@
 SkyRUA
 Copyright 2026 Hexafuture Inc.
 
-A web page on which a computer-use agent, or a person, drives RoboDojo's two-arm robot by writing Python.
+A web page on which a computer-use agent, or a person, drives RoboDojo's two-arm robot, or a real one, by
+writing Python.
 Licensed under the Apache License, Version 2.0 (LICENSE).  It builds on these projects:
 
 HexaShell (Apache License 2.0, Copyright 2026 Hexafuture Inc.)
@@ -9,7 +10,10 @@ https://github.com/HexaFuture/HexaShell
   - the sandboxed Python session (skyrua/kernel), the robot's calls (skyrua/robot), its motions
     (skyrua/motion), the cameras and the measuring in their pictures (skyrua/vision), the records, the
     policy for RoboDojo (skyrua/xpl, xpolicylab/SkyRUA) and most of the prompt (prompts/01_rules.md to
-    prompts/06_checking.md) are HexaShell's, changed for this page.
+    prompts/06_checking.md) are HexaShell's, changed for this page;
+  - the real robots (skyrua/real, with the Franka's service and simulator in skyrua/real/franka), parts of
+    their prompts (prompts/urai, prompts/franka) and of their tests (tests/test_robot_host.py,
+    tests/test_franka.py, tests/fake_urai.py) are made from HexaShell's.
 
 RoboDojo (code: MIT License, Copyright (c) 2026 RoboDojo Contributors, see below; assets, the Hugging
 Face dataset RoboDojo-Benchmark/RoboDojo: Apache License 2.0)
@@ -28,6 +32,22 @@ https://github.com/XPolicyLab/XPolicyLab
   - xpolicylab/SkyRUA is made from XPolicyLab's policy/demo_policy: eval.sh, setup_eval_policy_server.sh,
     setup_eval_env_client.sh and deploy.yml are changed copies of its files.  XPolicyLab itself is not
     part of this repository.
+
+URAI (Apache License 2.0, Copyright 2026 Hexafuture Inc. and the URAI authors)
+https://github.com/HexaFuture/URAI
+  - skyrua/real/capsules.py copies the meeting of rays and capsules and its windows in the picture from
+    URAI's urai/robot/scene.py, with public names and without the capsules' colour;
+  - parts of prompts/urai come, by way of HexaShell, from the prompts of URAI's own harness;
+  - skyrua/real talks to URAI over HTTP only.  URAI itself is not part of this repository.
+
+franka_description (Apache License 2.0, by Franka Robotics)
+https://github.com/frankarobotics/franka_description
+  - skyrua/assets/fr3.urdf holds the joint origins, axes and limits of its robots/fr3, and
+    skyrua/real/franka/arm.py the hand's TCP offset; no meshes.
+
+franky-control (MIT License, with Franka's libfranka, Apache License 2.0) and pyrealsense2 (Apache License
+2.0) are installed separately where a real Franka arm is used (requirements-franka.txt); no part of them is
+in this repository.
 
 ------------------------------------------------------------------------------------------------------
 RoboDojo's licence, for what is taken from its code:

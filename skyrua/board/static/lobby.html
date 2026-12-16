@@ -10,7 +10,7 @@
 </head>
 <body>
 <header id="top">
-  <h1 data-zh="RoboDojo 执行看板" data-en="RoboDojo board">RoboDojo board</h1>
+  <h1 id="title" data-zh="RoboDojo 执行看板" data-en="RoboDojo board">RoboDojo board</h1>
   <nav id="views" role="tablist">
     <button data-view="work" role="tab" data-zh="选任务开局" data-en="Start a task"></button>
     <button data-view="howto" role="tab" data-zh="怎么用" data-en="How to use"></button>
@@ -43,7 +43,7 @@
     <div id="runs">
       <div class="row head"><b id="livecount" class="cut grow"></b><a id="two" class="button" href="/two/" data-zh="左右双栏操控" data-en="Two side by side"></a></div>
       <div id="live"></div>
-      <p id="nolive" class="muted" data-zh="还没有对局。在左边选一个任务，点「开始」；启动仿真要 1~3 分钟。" data-en="No episode yet. Choose a task on the left and press Start; a simulator takes 1 to 3 minutes to come up."></p>
+      <p id="nolive" class="muted"></p>
       <h3 id="endedhead" data-zh="最近结束" data-en="Ended"></h3>
       <table id="ended"><tbody></tbody></table>
     </div>
