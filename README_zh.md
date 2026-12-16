@@ -12,6 +12,10 @@ SkyRUA 把机器人操作基准 [RoboDojo](https://github.com/RoboDojo-Benchmark
 
 [Skydive](https://openai.com/index/meet-skydive/) 是 OpenAI 最近推出的一个快速的 computer-use agent，我们使用 Skydive 写代码控制机器人。视频里只给了它一句话「写代码操作机器人同时完成两个任务」，它在一个页面上并排操控两局：一局用杯子依次盖住三个积木，再按红、绿、蓝的顺序揭开（388 步）；另一局把数字摆成最大的数（506 步）。RoboDojo 判定两局都成功，各得 100 分。
 
+<p align="center"><a href="docs/skyrua_demo2.mp4"><img src="docs/skyrua_demo2.jpg" alt="第二个视频的一帧：左上角是敲击的代码，机器人的左手正用木槌敲木琴的第一个键" width="960"></a></p>
+
+<p align="center">第二个视频换了一个 agent：它叠好三只碗，和另一只机械臂下完井字棋，又按顺序敲响木琴的八个键，RoboDojo 判定三局都成功。<a href="docs/skyrua_demo2.mp4">视频</a>经过剪辑，长 1 分半，带英文字幕，每个镜头都标了速度，声音是合成的。视频里的几局是从多次尝试中挑出来的；木琴的敲法是事先彩排调好的，彩排时还用了网页上没有的接触记录。</p>
+
 - **只要一个浏览器**：任务说明、使用方法、速查和完整提示词都在页面上，agent 不需要机器人专用的工具，也不需要专门的动作格式。
 - **用 Python 控制**：11 个调用负责移动手臂和在画面里测量，变量和函数保留到下一段代码。
 - **仿真会等**：没有代码在运行时仿真是停住的，看图和思考都不花时间，也不花步数。

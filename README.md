@@ -19,6 +19,14 @@ complete both tasks at the same time", and works two episodes side by side on on
 cups and uncovers them in the order red, green, blue (388 steps); in the other it lays digits out as the largest possible
 number (506 steps). RoboDojo judges both a success, with a score of 100.
 
+<p align="center"><a href="docs/skyrua_demo2.mp4"><img src="docs/skyrua_demo2.jpg" alt="A frame of the second video: the code for the strikes at the top left, and the robot's left hand striking the first key of a xylophone with a mallet" width="960"></a></p>
+
+<p align="center">In a second video a different agent stacks three bowls, plays tic-tac-toe against a second arm and
+strikes the eight keys of a xylophone in order; RoboDojo judges all three a success. The
+<a href="docs/skyrua_demo2.mp4">video</a> is edited, takes a minute and a half and shows the speed of every shot; its sound
+is synthesized. The takes were picked from several attempts, and the xylophone strikes were worked out beforehand in
+rehearsals that also used a contact log the page does not show.</p>
+
 - **A browser is enough.** The task, a manual, a quick reference and a full prompt are on the page. The agent needs no
   tool for robots and no action format of its own.
 - **Python moves the robot.** Eleven calls move the arms and measure in the camera pictures. Variables and functions stay
