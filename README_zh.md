@@ -4,17 +4,17 @@
 
 <p align="center"><a href="README.md">English</a> · 简体中文</p>
 
-<p align="center"><a href="docs/skyrua_demo1.mp4"><img src="docs/skyrua_demo1.webp" alt="Skydive 并排操控两局：在代码框里写 Python，机器人的手臂随之运动" width="960"></a></p>
+https://github.com/user-attachments/assets/b4a48215-c991-4cb9-b420-9b7270d6eba9
 
-<p align="center">Skydive 写代码同时完成两个任务。这里是 20 倍速，<a href="docs/skyrua_demo1.mp4">完整视频</a>长 5 分半。</p>
+<p align="center">一个 agent 在网页上完成三个任务：叠好三只碗，和另一只机械臂下完井字棋，按顺序敲响木琴的八个键，RoboDojo 判定三局都成功。视频经过剪辑，长 1 分半，带中文字幕，每个镜头都标了速度，声音是合成的；<a href="docs/skyrua_demo2.mp4">英文字幕版</a>的视频文件在仓库里。视频里的几局是从多次尝试中挑出来的；木琴的敲法是事先彩排调好的，彩排时还用了网页上没有的接触记录。这里的 agent 不是 Skydive，Skydive 的视频在下面。</p>
 
 SkyRUA 把机器人操作基准 [RoboDojo](https://github.com/RoboDojo-Benchmark/RoboDojo) 放到一个网页上。会用浏览器就能操控机器人：可以是看屏幕、点鼠标、敲键盘的 computer-use agent，也可以是人。页面上有任务说明和机器人相机的画面，在代码框里写 Python 就能控制两只手臂。仿真和判分都由 RoboDojo 完成。
 
-[Skydive](https://openai.com/index/meet-skydive/) 是 OpenAI 最近推出的一个快速的 computer-use agent，我们使用 Skydive 写代码控制机器人。视频里只给了它一句话「写代码操作机器人同时完成两个任务」，它在一个页面上并排操控两局：一局用杯子依次盖住三个积木，再按红、绿、蓝的顺序揭开（388 步）；另一局把数字摆成最大的数（506 步）。RoboDojo 判定两局都成功，各得 100 分。
+[Skydive](https://openai.com/index/meet-skydive/) 是 OpenAI 最近推出的一个快速的 computer-use agent，我们使用 Skydive 写代码控制机器人。下面的视频里只给了它一句话「写代码操作机器人同时完成两个任务」，它在一个页面上并排操控两局：一局用杯子依次盖住三个积木，再按红、绿、蓝的顺序揭开（388 步）；另一局把数字摆成最大的数（506 步）。RoboDojo 判定两局都成功，各得 100 分。
 
-<p align="center"><a href="docs/skyrua_demo2.mp4"><img src="docs/skyrua_demo2.jpg" alt="第二个视频的一帧：左上角是敲击的代码，机器人的左手正用木槌敲木琴的第一个键" width="960"></a></p>
+<p align="center"><a href="docs/skyrua_demo1.mp4"><img src="docs/skyrua_demo1.webp" alt="Skydive 并排操控两局：在代码框里写 Python，机器人的手臂随之运动" width="960"></a></p>
 
-<p align="center">第二个视频换了一个 agent：它叠好三只碗，和另一只机械臂下完井字棋，又按顺序敲响木琴的八个键，RoboDojo 判定三局都成功。<a href="docs/skyrua_demo2.mp4">视频</a>经过剪辑，长 1 分半，带英文字幕，每个镜头都标了速度，声音是合成的。视频里的几局是从多次尝试中挑出来的；木琴的敲法是事先彩排调好的，彩排时还用了网页上没有的接触记录。</p>
+<p align="center">Skydive 写代码同时完成两个任务。这里是 20 倍速，<a href="docs/skyrua_demo1.mp4">完整视频</a>长 5 分半。</p>
 
 - **只要一个浏览器**：任务说明、使用方法、速查和完整提示词都在页面上，agent 不需要机器人专用的工具，也不需要专门的动作格式。
 - **用 Python 控制**：11 个调用负责移动手臂和在画面里测量，变量和函数保留到下一段代码。

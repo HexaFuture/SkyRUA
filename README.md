@@ -4,9 +4,14 @@
 
 <p align="center">English · <a href="README_zh.md">简体中文</a></p>
 
-<p align="center"><a href="docs/skyrua_demo1.mp4"><img src="docs/skyrua_demo1.webp" alt="Skydive works two episodes side by side: it types Python into the code boxes, and the robot's arms move" width="960"></a></p>
+https://github.com/user-attachments/assets/b4a48215-c991-4cb9-b420-9b7270d6eba9
 
-<p align="center">Skydive writes the code for two tasks at once. Shown at 20 times the speed; the <a href="docs/skyrua_demo1.mp4">full video</a> takes five and a half minutes.</p>
+<p align="center">An agent works three tasks through the page: it stacks three bowls, plays tic-tac-toe against a second
+arm and strikes the eight keys of a xylophone in order, and RoboDojo judges all three a success. The video is edited,
+takes a minute and a half and shows the speed of every shot; its captions are in Chinese and its sound is synthesized; a
+<a href="docs/skyrua_demo2.mp4">version with English captions</a> is in the repository. The takes were picked from
+several attempts, and the xylophone strikes were worked out beforehand in rehearsals that also used a contact log the
+page does not show. The agent here is not Skydive; Skydive's video is further down.</p>
 
 SkyRUA puts the robot benchmark [RoboDojo](https://github.com/RoboDojo-Benchmark/RoboDojo) on a web page. Whoever can
 use a browser can work the robot there: a computer-use agent that sees the screen, clicks and types, or a person. The
@@ -14,18 +19,14 @@ page shows the task and what the robot's cameras see, and the robot's two arms a
 RoboDojo simulates the scene and judges the result.
 
 [Skydive](https://openai.com/index/meet-skydive/) is a fast computer-use agent that OpenAI released recently. We use Skydive
-to control the robot by writing code. In the video it gets a single instruction, "write code to operate the robot and
+to control the robot by writing code. In the video below it gets a single instruction, "write code to operate the robot and
 complete both tasks at the same time", and works two episodes side by side on one page. In one it covers three blocks with
 cups and uncovers them in the order red, green, blue (388 steps); in the other it lays digits out as the largest possible
 number (506 steps). RoboDojo judges both a success, with a score of 100.
 
-<p align="center"><a href="docs/skyrua_demo2.mp4"><img src="docs/skyrua_demo2.jpg" alt="A frame of the second video: the code for the strikes at the top left, and the robot's left hand striking the first key of a xylophone with a mallet" width="960"></a></p>
+<p align="center"><a href="docs/skyrua_demo1.mp4"><img src="docs/skyrua_demo1.webp" alt="Skydive works two episodes side by side: it types Python into the code boxes, and the robot's arms move" width="960"></a></p>
 
-<p align="center">In a second video a different agent stacks three bowls, plays tic-tac-toe against a second arm and
-strikes the eight keys of a xylophone in order; RoboDojo judges all three a success. The
-<a href="docs/skyrua_demo2.mp4">video</a> is edited, takes a minute and a half and shows the speed of every shot; its sound
-is synthesized. The takes were picked from several attempts, and the xylophone strikes were worked out beforehand in
-rehearsals that also used a contact log the page does not show.</p>
+<p align="center">Skydive writes the code for two tasks at once. Shown at 20 times the speed; the <a href="docs/skyrua_demo1.mp4">full video</a> takes five and a half minutes.</p>
 
 - **A browser is enough.** The task, a manual, a quick reference and a full prompt are on the page. The agent needs no
   tool for robots and no action format of its own.
