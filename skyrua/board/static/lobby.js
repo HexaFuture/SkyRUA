@@ -55,7 +55,7 @@ function showRobot(r) {
   put($('taskname'), form.called(r));
   put($('taskline'), robotTitle(r) + (r.title ? ` · ${say(r.kind_title)}` : ''));
   $('tasksteps').className = 'chip ' + cls;
-  put($('tasksteps'), (r.reachable ? (r.simulated ? L(['仿真', 'simulator']) : L(['真机', 'REAL'])) + ' · ' : '') + text);
+  put($('tasksteps'), (r.reachable ? (r.simulated ? L(['仿真', 'simulator']) : L(['真实机器人', 'REAL'])) + ' · ' : '') + text);
   const all_ = [r.model ? L([`**机器人**：${r.model}`, `**Robot**: ${r.model}`]) : '', r.reachable !== false ? '' : away ? L([`**连不上它**：${r.machine} 没有应答`, `**Not reached**: ${r.machine} does not answer`])
       : L([`**连不上它**：${say(r.error) || '没有应答'}`, `**Not reached**: ${say(r.error) || 'no answer'}`]),
     r.trouble ? `**${say(r.trouble)}**` : '', r.read_only ? L(['**只读**：可以看图和试算，移动会被拒绝。', '**Read-only**: looking and dry runs work, motions are refused.']) : '', robotText(r)].filter(Boolean).join('\n\n');
@@ -102,7 +102,7 @@ function card(run) {
   chip.className = 'chip ' + cls; put(chip, text);
   const up = ['running', 'over'].includes(run.phase);
   let now = '';
-  if (run.robot) now = run.phase === 'running' && run.simulated !== null ? (run.simulated ? L(['机器人仿真', 'simulator']) : L(['真机', 'REAL ROBOT']))
+  if (run.robot) now = run.phase === 'running' && run.simulated !== null ? (run.simulated ? L(['机器人仿真', 'simulator']) : L(['真实机器人', 'REAL ROBOT']))
     + (run.idle_s > 120 ? L([` · 空闲 ${minutes(run.idle_s)}`, ` · idle for ${minutes(run.idle_s)}`]) : '') : '';
   else if (run.phase === 'running') now = L([`步数 ${run.steps ?? 0} / ${run.step_limit}`, `steps ${run.steps ?? 0} / ${run.step_limit}`])
     + (run.idle_s > 120 ? L([` · 空闲 ${minutes(run.idle_s)}`, ` · idle for ${minutes(run.idle_s)}`]) : '');

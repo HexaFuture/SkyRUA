@@ -188,7 +188,7 @@ function startForm(root, {many = false, first = null, started, picked = () => {}
     put(ui('go'), busy ? L(['正在连接…', 'connecting…']) : !free ? L(['进入正在进行的会话', 'Open the running session'])
       : !r.reachable ? `${called(r)}: ${state}` : r.simulated ? L([`开始：${called(r)}，仿真`, `Start: ${called(r)}, simulator`])
         : sure ? L([`${called(r)} 的急停旁边有人吗？有人，开始`, `Is somebody at the emergency stop of ${called(r)}? Yes, start`])
-          : L([`在真机上开始：${called(r)}`, `Start on the REAL robot: ${called(r)}`]));
+          : L([`在真实机器人上开始：${called(r)}`, `Start on the REAL robot: ${called(r)}`]));
     ui('go').disabled = busy || (free && !r.reachable);
     ui('goaltext').placeholder = L(['例如：把红色方块放进碗里', 'for example: put the red block into the bowl']);
     ui('goaltext').disabled = !free;
@@ -200,7 +200,7 @@ function startForm(root, {many = false, first = null, started, picked = () => {}
     for (const b of ui('choices').children) {
       const r = robots.find((x) => keyOf(x) === b.dataset.robot);
       if (!r) continue;
-      const [cls, text] = robotState(r), kind = r.reachable ? (r.simulated ? L(['仿真', 'simulator']) : L(['真机', 'REAL'])) + ' · ' : '';
+      const [cls, text] = robotState(r), kind = r.reachable ? (r.simulated ? L(['仿真', 'simulator']) : L(['真实机器人', 'REAL'])) + ' · ' : '';
       b.classList.toggle('on', keyOf(r) === robot); b.setAttribute('aria-checked', keyOf(r) === robot);
       put(b.firstChild, called(r)); b.children[1].className = 'chip ' + cls; put(b.children[1], kind + text);
       put(b.lastChild, robotTitle(r) + (r.title ? ` · ${say(r.kind_title)}` : ''));
@@ -208,7 +208,7 @@ function startForm(root, {many = false, first = null, started, picked = () => {}
     for (const b of ui('groups').children) {
       if (b.dataset.group === ROBOTS.name) {
         b.classList.toggle('on', group === ROBOTS); b.setAttribute('aria-selected', group === ROBOTS);
-        put(b.firstChild, L(['真机', 'Real robots'])); put(b.lastChild, L([`${robots.length} 台`, robots.length === 1 ? '1 robot' : `${robots.length} robots`]));
+        put(b.firstChild, robots.some((x) => x.reachable && !x.simulated) ? L(['机器人', 'Robots']) : L(['仿真', 'Simulators'])); put(b.lastChild, L([`${robots.length} 台`, robots.length === 1 ? '1 robot' : `${robots.length} robots`]));
         continue;
       }
       const g = groups.find((x) => x.name === b.dataset.group), n = g.tasks.filter((t) => !isRandom(t)).length;

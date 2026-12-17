@@ -1,7 +1,7 @@
 ## 怎么用
 在代码框写 Python，按「运行」或 Ctrl+Enter。变量、函数会保留到下一段；
 robot、np、math 已经有了。要看的东西用 print 打出来。
-红色横幅表示真机：goto、both、gripper、home、wait 一运行就真的动。
+灰色横幅是仿真；红色横幅是真实机器人，goto、both、gripper、home、wait 一运行就真的动。
 思考的时候时间照走。按「停」或 Esc，手臂停在原处。
 先运行：print(robot.task); print(robot.state())
         robot.look('all', tile=True)

@@ -69,9 +69,9 @@ ${then}`;
     text('# An example: look, then try it out; these lines do not move the robot. A click on the picture types its pixel', '# Read what it says and look at the picture; then run the last line again without dry_run=True')];
 }
 const PLACES = {  // what the buttons of a column are called
-  only: {badge: ['', ''], run: ['运行 (Ctrl+Enter)', 'Run (Ctrl+Enter)'], real: ['在真机上运行 (Ctrl+Enter)', 'Run on the robot (Ctrl+Enter)'], halt: ['停 (Esc)', 'Stop (Esc)'], code: 'Python code'},
-  left: {badge: ['左', 'Left'], run: ['运行左边', 'Run left'], real: ['在左边真机上运行', 'Run on the left robot'], halt: ['停左边', 'Stop left'], code: 'Python code, left column'},
-  right: {badge: ['右', 'Right'], run: ['运行右边', 'Run right'], real: ['在右边真机上运行', 'Run on the right robot'], halt: ['停右边', 'Stop right'], code: 'Python code, right column'},
+  only: {badge: ['', ''], run: ['运行 (Ctrl+Enter)', 'Run (Ctrl+Enter)'], real: ['在真实机器人上运行 (Ctrl+Enter)', 'Run on the robot (Ctrl+Enter)'], halt: ['停 (Esc)', 'Stop (Esc)'], code: 'Python code'},
+  left: {badge: ['左', 'Left'], run: ['运行左边', 'Run left'], real: ['在左边的真实机器人上运行', 'Run on the left robot'], halt: ['停左边', 'Stop left'], code: 'Python code, left column'},
+  right: {badge: ['右', 'Right'], run: ['运行右边', 'Run right'], real: ['在右边的真实机器人上运行', 'Run on the right robot'], halt: ['停右边', 'Stop right'], code: 'Python code, right column'},
 };
 const STOP_LOST = {zh: '停止没有送到！请按机器人旁边的急停。', en: 'Stop did NOT get through: press the emergency stop at the robot.'};
 
@@ -362,7 +362,7 @@ function column(place) {
     return [L(['### 目标', '### The goal']), state.task.instruction,
       '- ' + L(['没有自动判分，达到目标也不会自动结束：看过画面之后点「结束」，说明完成了还是没有完成。', 'Nobody judges it, and nothing ends by itself when it is reached: look at the pictures, then press “Finish” and say whether it is done.']),
       L(['### 动之前', '### Before it moves']),
-      '- ' + (real() ? L(['**这是真机。**点「运行」它就会动，旁边必须有人守着急停。', '**It is a real robot**: it moves when you press Run. Somebody must stand at its emergency stop.']) : L(['这是机器人的仿真，不会让真的手臂动。', 'It is the robot’s simulator: it moves no real arm.'])),
+      '- ' + (real() ? L(['**这是真实的机器人。**点「运行」它就会动，旁边必须有人守着急停。', '**It is a real robot**: it moves when you press Run. Somebody must stand at its emergency stop.']) : L(['这是机器人的仿真，不会让真的手臂动。', 'It is the robot’s simulator: it moves no real arm.'])),
       '- ' + L([`最快每秒 ${Math.round(100 * state.robot.speed_m_s)} 厘米。每个新位置先用 \`dry_run=True\` 试算。`, `At most ${Math.round(100 * state.robot.speed_m_s)} cm/s. Try every new pose with \`dry_run=True\` first.`]),
       '- ' + L(['规划时只避开桌面和手臂自己，**不知道桌上的物体**：先抬高，再横着移动。', 'Motions are planned around the table and the arms, **not around the objects**: lift before you cross.']),
       ...(state.robot.read_only ? ['- ' + L(['**只读**：可以看图、可以试算，所有移动都会被拒绝（机器人端的服务启动时没有允许运动）。', '**Read-only**: looking and dry runs work, every motion is refused (its service was started without leave to move).'])] : []),
@@ -503,7 +503,7 @@ function column(place) {
             : it.read_only ? ['held', L(['只读：可以看图，可以用 dry_run=True 试算，移动一律被拒绝。', 'Read-only: looking and dry_run=True work, every motion is refused.'])]
               : real() ? ['', L(['按「运行」它就会动。旁边必须有人守着急停。', 'It moves when you press Run. Somebody must stand at its emergency stop.'])] : ['', L(['这次会话不会让真的手臂动。', 'This session moves no real arm.'])];
     ui.band.className = 'band ' + (!it ? 'sim' : real() ? 'real' : 'sim') + (cls ? ' ' + cls : '');
-    put(ui.bandkind, !it ? '…' : real() ? L(['真机', 'REAL ROBOT']) : L(['机器人仿真', 'SIMULATOR']));
+    put(ui.bandkind, !it ? '…' : real() ? L(['真实机器人', 'REAL ROBOT']) : L(['机器人仿真', 'SIMULATOR']));
     put(ui.bandtext, text); ui.bandtext.title = text;
     ui.goon.hidden = cut() || !held || !!state.lost;
     const go = DOUBLE ? '继续' : '继续 / Go on';  // (the code's messages name the English button)
@@ -626,7 +626,7 @@ function column(place) {
   }
   const self = {root, ui, open, read, translate, halt, stop, get name() { return name; }, get robot() { return open_() ? run.robot : ''; },
     get texts() { return !run ? null : robot() ? {name: kind(), title: state && state.robot ? [state.robot.title.zh, state.robot.title.en] : [run.robot, run.robot], help: api() + 'help', prompt: api() + 'prompt'} : {name: '', title: ['RoboDojo 仿真', 'RoboDojo'], help: '/api/help', prompt: '/api/prompt'}; },
-    get title() { return !run ? '' : robot() ? (real() ? L(['真机 ', 'REAL ']) : '') + called() : `${run.task} s${run.seed} l${run.layout}`; }};
+    get title() { return !run ? '' : robot() ? (real() ? L(['真实机器人 ', 'REAL ']) : '') + called() : `${run.task} s${run.seed} l${run.layout}`; }};
   return self;
 }
 function compass({from, x_to: x, y_to: y}) {  // the directions of the world's x and y in a picture
