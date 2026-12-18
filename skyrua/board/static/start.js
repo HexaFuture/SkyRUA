@@ -13,7 +13,6 @@ const START_FORM = `
   <div class="aim" hidden>
     <label class="label" data-zh="目标：要它做什么" data-en="The goal: what it is to do"></label>
     <textarea class="goaltext" rows="3" maxlength="2000"></textarea>
-    <p class="muted note1" data-zh="开始不会让机器人动，之后运行的代码才会。" data-en="Starting does not move the robot; the code that you run does."></p>
   </div>
   <div class="gorow"><button class="act go"></button><button class="pair many" data-zh="开两局，左右双栏" data-en="Start two, side by side"></button></div>
   <p class="bad told" role="status"></p>`;
@@ -24,7 +23,6 @@ const plainOf = (task) => task.replace(/_random$/, '');
 const twoUrl = (left, right) => '/two/' + (left || right ? '?' + new URLSearchParams({...(left && {left}), ...(right && {right})}) : '');
 
 const keyOf = (r) => `${r.machine}/${r.name}`;  // two machines may each have an 'fr3'
-const robotTitle = (r) => r.title || say(r.kind_title);
 function robotState(r) {  // [class, text]: how a robot stands, in a word or two
   if (r.run) return ['busy', L(['正在被使用', 'in use'])];
   if (r.reachable === null) return ['', L(['正在询问…', 'asking…'])];
@@ -185,7 +183,7 @@ function startForm(root, {many = false, first = null, started, picked = () => {}
     const [, state] = robotState(r), free = !r.run;
     put(ui('go'), busy ? L(['正在连接…', 'connecting…']) : !free ? L(['进入正在进行的会话', 'Open the running session'])
       : !r.reachable ? `${called(r)}: ${state}` : r.simulated ? L([`开始：${called(r)}，仿真`, `Start: ${called(r)}, simulator`])
-        : L([`在真实机器人上开始：${called(r)}`, `Start on the REAL robot: ${called(r)}`]));
+        : L([`开始：${called(r)}`, `Start: ${called(r)}`]));
     ui('go').disabled = busy || (free && !r.reachable);
     ui('goaltext').placeholder = L(['例如：把红色方块放进碗里', 'for example: put the red block into the bowl']);
     ui('goaltext').disabled = !free;
@@ -197,10 +195,10 @@ function startForm(root, {many = false, first = null, started, picked = () => {}
     for (const b of ui('choices').children) {
       const r = robots.find((x) => keyOf(x) === b.dataset.robot);
       if (!r) continue;
-      const [cls, text] = robotState(r), kind = r.reachable ? (r.simulated ? L(['仿真', 'simulator']) : L(['真实机器人', 'REAL'])) + ' · ' : '';
+      const [cls, text] = robotState(r), kind = r.reachable && r.simulated ? L(['仿真', 'simulator']) + ' · ' : '';
       b.classList.toggle('on', keyOf(r) === robot); b.setAttribute('aria-checked', keyOf(r) === robot);
       put(b.firstChild, called(r)); b.children[1].className = 'chip ' + cls; put(b.children[1], kind + text);
-      put(b.lastChild, robotTitle(r) + (r.title ? ` · ${say(r.kind_title)}` : ''));
+      put(b.lastChild, '');
     }
     for (const b of ui('groups').children) {
       if (b.dataset.group === ROBOTS.name) {

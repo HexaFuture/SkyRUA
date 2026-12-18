@@ -69,9 +69,9 @@ ${then}`;
     text('# An example: look, then try it out; these lines do not move the robot. A click on the picture types its pixel', '# Read what it says and look at the picture; then run the last line again without dry_run=True')];
 }
 const PLACES = {  // what the buttons of a column are called
-  only: {badge: ['', ''], run: ['运行 (Ctrl+Enter)', 'Run (Ctrl+Enter)'], real: ['在真实机器人上运行 (Ctrl+Enter)', 'Run on the robot (Ctrl+Enter)'], halt: ['停 (Esc)', 'Stop (Esc)'], code: 'Python code'},
-  left: {badge: ['左', 'Left'], run: ['运行左边', 'Run left'], real: ['在左边的真实机器人上运行', 'Run on the left robot'], halt: ['停左边', 'Stop left'], code: 'Python code, left column'},
-  right: {badge: ['右', 'Right'], run: ['运行右边', 'Run right'], real: ['在右边的真实机器人上运行', 'Run on the right robot'], halt: ['停右边', 'Stop right'], code: 'Python code, right column'},
+  only: {badge: ['', ''], run: ['运行 (Ctrl+Enter)', 'Run (Ctrl+Enter)'], real: ['运行 (Ctrl+Enter)', 'Run (Ctrl+Enter)'], halt: ['停 (Esc)', 'Stop (Esc)'], code: 'Python code'},
+  left: {badge: ['左', 'Left'], run: ['运行左边', 'Run left'], real: ['运行左边', 'Run left'], halt: ['停左边', 'Stop left'], code: 'Python code, left column'},
+  right: {badge: ['右', 'Right'], run: ['运行右边', 'Run right'], real: ['运行右边', 'Run right'], halt: ['停右边', 'Stop right'], code: 'Python code, right column'},
 };
 const STOP_LOST = {zh: '停止没有送到！请按机器人旁边的急停。', en: 'Stop did NOT get through: press the emergency stop at the robot.'};
 
@@ -505,12 +505,12 @@ function column(place) {
               : !real() ? ['', L(['这次会话不会让真的手臂动。', 'This session moves no real arm.'])]
                 : ['', it.kind === 'urai' && it.can_move ? L(['双臂 · CAN 控制', 'Both arms · CAN control']) : ''];
     ui.band.className = 'band ' + (!it ? 'sim' : real() ? 'real' : 'sim') + (cls ? ' ' + cls : '');
-    put(ui.bandkind, !it ? '…' : real() ? L(['真实机器人', 'REAL ROBOT']) : L(['机器人仿真', 'SIMULATOR']));
+    put(ui.bandkind, !it ? '…' : real() ? '' : L(['机器人仿真', 'SIMULATOR']));
     put(ui.bandtext, text); ui.bandtext.title = text;
     ui.goon.hidden = cut() || run.silent || !held || !!state.lost || !!state.busy || !!state.moving;
     const go = DOUBLE ? '继续' : '继续 / Go on';  // (the code's messages name the English button)
     label(ui.goon, held?.takeover ? ['已松手并清场，原位接管', 'Arms clear · Take control in place']
-      : real() ? [go + '：手臂旁边没有人', 'Go on: nobody is near the arms'] : [go, 'Go on']);
+      : [go, 'Go on']);
   }
   function renderArms() {
     const arms = (state && state.arms) || {};
@@ -630,7 +630,7 @@ function column(place) {
   }
   const self = {root, ui, open, read, translate, halt, stop, get name() { return name; }, get robot() { return open_() ? run.robot : ''; },
     get texts() { return !run ? null : robot() ? {name: kind(), title: state && state.robot ? [state.robot.title.zh, state.robot.title.en] : [run.robot, run.robot], help: api() + 'help', prompt: api() + 'prompt'} : {name: '', title: ['RoboDojo 仿真', 'RoboDojo'], help: '/api/help', prompt: '/api/prompt'}; },
-    get title() { return !run ? '' : robot() ? (real() ? L(['真实机器人 ', 'REAL ']) : '') + called() : `${run.task} s${run.seed} l${run.layout}`; }};
+    get title() { return !run ? '' : robot() ? called() : `${run.task} s${run.seed} l${run.layout}`; }};
   return self;
 }
 function compass({from, x_to: x, y_to: y}) {  // the directions of the world's x and y in a picture
