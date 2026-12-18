@@ -5,7 +5,7 @@ A REAL ROBOT (red band): goto, both, gripper, home and wait move it at
 once. Time goes on while you think. STOP or Esc stops it where it is.
 First:  print(robot.task); print(robot.state())
         robot.look('all', tile=True)
-Try every new pose with dry_run=True. One motion, then look.
+One motion, then look.
 A click on the picture moves nothing; it types that point into the code:
    p = robot.to_world('head', (812, 344)); print(p)
 Nobody judges it: press Finish and say done or not done.

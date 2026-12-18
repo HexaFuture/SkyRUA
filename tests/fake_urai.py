@@ -210,6 +210,13 @@ class FakeUrai:
             self.drafts.append(copy.deepcopy(body))
             return {"revision": self.revision, "draft": body}
 
+    def clear_draft(self, body) -> dict:
+        with self.lock:
+            self._editable()
+            self.draft = self.preview = None
+            self.revision += 1
+            return {"revision": self.revision, "draft": {}}
+
     def make_preview(self, body) -> dict:
         with self.lock:
             self._editable()
@@ -379,6 +386,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._stream()
         work = {("GET", "/api/harness/model"): urai.model, ("POST", "/api/harness/observe"): urai.observe,
                 ("GET", "/api/state"): urai.status, ("PUT", "/api/draft"): urai.put_draft,
+                ("DELETE", "/api/draft"): urai.clear_draft,
                 ("POST", "/api/preview"): urai.make_preview, ("POST", "/api/execute"): urai.execute,
                 ("POST", "/api/cancel"): urai.cancel}.get((self.command, path))
         if work is None:
@@ -404,7 +412,7 @@ class _Handler(BaseHTTPRequestHandler):
                              % (len(data), 1000.0 * (time.monotonic() - taken)) + data + b"\r\n")
             time.sleep(0.1)
 
-    do_GET = do_POST = do_PUT = _answer  # noqa: N815 - the names http.server calls
+    do_GET = do_POST = do_PUT = do_DELETE = _answer  # noqa: N815 - the names http.server calls
 
 
 if __name__ == "__main__":

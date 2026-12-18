@@ -330,9 +330,12 @@ function column(place) {
   ui.halt.onclick = halt;
   ui.goon.onclick = once(async () => {
     ui.goon.disabled = true;
-    const r = await post(api() + 'go_on');
+    const takeover = !!state?.held?.takeover;
+    const r = await post(api() + 'go_on', takeover ? {takeover: true} : {});
     ui.goon.disabled = false;
-    if (r.ok) $('told').hidden = true; else tell(say(r) || r.error, true);  // (that it was stopped is past)
+    if (r.ok && takeover) tell(L(['双臂已恢复 CAN 控制，未执行轨迹。', 'CAN control restored. No trajectory executed.']));
+    else if (r.ok) $('told').hidden = true;
+    else tell(say(r) || r.error, true);
   });
   ui.codeclear.onclick = () => { ui.code.value = ''; ui.code.focus(); };
   ui.lookclose.onclick = () => look(null);
@@ -499,15 +502,18 @@ function column(place) {
       : cut() ? ['lost', L(['和看板的连接断了，机器人可能还在动；拿不准就按机器人旁边的急停。', 'No connection to the board. The robot may still be moving: if in doubt press its emergency stop.'])]
       : !it ? ['', L(['正在连接…', 'connecting…'])]
         : state.lost ? ['lost', L(['机器人的服务没有应答。已经发出的动作可能还在进行；拿不准就按急停。', 'The robot’s service does not answer. A motion already sent may still run: if in doubt press the emergency stop.'])]
+          : state.busy?.takeover ? ['held', say(state.busy)]
           : held ? ['held', say(held)]
             : it.read_only ? ['held', L(['只读：可以看图，可以用 dry_run=True 试算，移动一律被拒绝。', 'Read-only: looking and dry_run=True work, every motion is refused.'])]
-              : real() ? ['', L(['按「运行」它就会动。旁边必须有人守着急停。', 'It moves when you press Run. Somebody must stand at its emergency stop.'])] : ['', L(['这次会话不会让真的手臂动。', 'This session moves no real arm.'])];
+              : !real() ? ['', L(['这次会话不会让真的手臂动。', 'This session moves no real arm.'])]
+                : ['', it.kind === 'urai' && it.can_move ? L(['双臂 · CAN 控制', 'Both arms · CAN control']) : ''];
     ui.band.className = 'band ' + (!it ? 'sim' : real() ? 'real' : 'sim') + (cls ? ' ' + cls : '');
     put(ui.bandkind, !it ? '…' : real() ? L(['真实机器人', 'REAL ROBOT']) : L(['机器人仿真', 'SIMULATOR']));
     put(ui.bandtext, text); ui.bandtext.title = text;
-    ui.goon.hidden = cut() || !held || !!state.lost;
+    ui.goon.hidden = cut() || run.silent || !held || !!state.lost || !!state.busy || !!state.moving;
     const go = DOUBLE ? '继续' : '继续 / Go on';  // (the code's messages name the English button)
-    label(ui.goon, real() ? [go + '：手臂旁边没有人', 'Go on: nobody is near the arms'] : [go, 'Go on']);
+    label(ui.goon, held?.takeover ? ['已松手并清场，原位接管', 'Arms clear · Take control in place']
+      : real() ? [go + '：手臂旁边没有人', 'Go on: nobody is near the arms'] : [go, 'Go on']);
   }
   function renderArms() {
     const arms = (state && state.arms) || {};
@@ -537,9 +543,10 @@ function column(place) {
       ui.bootlog.textContent = run.log || '';
       ui.bootlog.hidden = !run.log;
     }
-    ui.episode.title = !run ? '' : robot() ? `${called()} · ${run.instruction}` : `${run.task} · seed ${run.seed} · layout ${run.layout}`;
-    put(ui.taskname, !run ? '' : robot() ? called() : run.task);
-    put(ui.where, !run ? '' : robot() ? (state && state.robot && !DOUBLE ? ` · ${state.robot.model}` : '') : DOUBLE ? `s${run.seed} l${run.layout}` : ` · seed ${run.seed} · layout ${run.layout}`);
+    const showTask = run && !robot();
+    ui.episode.title = showTask ? `${run.task} · seed ${run.seed} · layout ${run.layout}` : '';
+    put(ui.taskname, showTask ? run.task : '');
+    put(ui.where, !showTask ? '' : DOUBLE ? `s${run.seed} l${run.layout}` : ` · seed ${run.seed} · layout ${run.layout}`);
     root.setAttribute('aria-label', [L({only: ['对局', 'episode'], left: ['左栏', 'left column'], right: ['右栏', 'right column']}[place]), ui.episode.title].filter(Boolean).join(': '));
     const v = verdict();
     root.classList.toggle('busy', working);

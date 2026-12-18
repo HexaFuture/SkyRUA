@@ -80,6 +80,18 @@ def refuses_motion(status: dict) -> str:
     return "the robot's service was started to read and plan only: it moves nothing" if read_only(status) else ""
 
 
+def teaching_arms(status: dict) -> list[str]:
+    return [arm for arm, s in status["arms"].items() if "TEACH" in str(s.get("ctrl_mode", ""))]
+
+
+def can_take_over(status: dict) -> bool:
+    return (bool(teaching_arms(status)) and not (going_on(status) or simulated(status) or read_only(status))
+            and status.get("auto_prepare", {}).get("restore_can") is True
+            and not (status["backend"].get("health") or {}).get("has_errors")
+            and all(s["enabled"] and ("CAN" in s["ctrl_mode"] or "TEACH" in s["ctrl_mode"])
+                    for s in status["arms"].values()))
+
+
 def trouble_of(status: dict) -> tuple[str, str] | None:
     """What keeps the robot from moving until somebody has seen to it, at the robot: in Chinese and in English."""
     health = status["backend"].get("health") or {}
@@ -90,16 +102,23 @@ def trouble_of(status: dict) -> tuple[str, str] | None:
     for arm, state in status["arms"].items():
         chinese, which = {"left": ("左臂", "the left arm"), "right": ("右臂", "the right arm")}.get(arm, ("手臂", "the arm"))
         mode = str(state.get("ctrl_mode", "CAN"))
-        if "TEACH" in mode:
-            return (f"{chinese}正被人用手拖动（{mode}）。请现场的人松手并交还控制，再按「继续」。",
-                    f"Somebody guides {which} by hand ({mode}). It must be given back at the robot first; then press Go on.")
         if not state.get("enabled", True):
             said = f"（{state['mode']}）" if state.get("mode") else ""
             return (f"{chinese}没有使能{said}。请现场的人检查并恢复，再按「继续」。",
                     f"{which.capitalize()} is switched off (not enabled{': ' + state['mode'] if said else ''}). A person must see to it at the "
                     "robot; then press Go on.")
-        if "CAN" not in mode:
+        if "CAN" not in mode and "TEACH" not in mode:
             return (f"{chinese}不在电脑控制之下（{mode}）。请现场的人检查并恢复，再按「继续」。",
                     f"{which.capitalize()} is not under the computer's control ({mode}). A person must see to it at the robot; then press "
                     "Go on.")
+    teaching = teaching_arms(status)
+    if teaching:
+        zh = "双臂" if len(teaching) == 2 else {"left": "左臂", "right": "右臂"}.get(teaching[0], "手臂")
+        en = "Both arms" if len(teaching) == 2 else f"The {teaching[0]} arm"
+        mode = status["arms"][teaching[0]]["ctrl_mode"]
+        if can_take_over(status):
+            return (f"{zh}处于示教模式（{mode}）。请松手并离开活动范围，再点「原位接管」。",
+                    f"{en} in teach mode ({mode}). Release the arms and stand clear before taking control.")
+        return (f"{zh}处于示教模式（{mode}）。请先在现场恢复 CAN 控制，再按「继续」。",
+                f"{en} in teach mode ({mode}) for guidance by hand. Return control at the robot, then press Go on.")
     return None

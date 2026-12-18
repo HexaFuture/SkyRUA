@@ -5,7 +5,7 @@ robot、np、math 已经有了。要看的东西用 print 打出来。
 思考的时候时间照走。按「停」或 Esc，手臂停在原处。
 先运行：print(robot.task); print(robot.state())
         robot.look('all', tile=True)
-每个新位置先用 dry_run=True 试算。动一下，看一眼。
+动一下，看一眼。
 点相机画面不会动机器人，只把那一点填进代码：
    p = robot.to_world('head', (812, 344)); print(p)
 没有自动判分：做完点「结束」，说明完成了还是没有完成。

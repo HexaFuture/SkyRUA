@@ -29,7 +29,8 @@ unless told otherwise.  Other addresses need ``--key-file``: every visitor then 
                                             ("wait": false: at once)
     POST /s/<run>/api/halt                  stop the code that is running, and a real robot's motion ({"hold": true}: no code
                                             moves it again before .../go_on)
-    POST /s/<run>/api/go_on                 a real robot that was stopped, or stopped itself, may be moved again
+    POST /s/<run>/api/go_on                 resume a held robot; {"takeover": true} explicitly restores URAI CAN control
+                                            in place after drag-teaching, once the operator has released the arms
     POST /s/<run>/api/finish                end the episode; RoboDojo judges the scene as it is (with a real robot nobody
                                             does: {"done": true or false, "note": "..."})
     POST /s/<run>/api/stop                  close the run without a verdict and free its GPU
@@ -505,9 +506,11 @@ class Handler(BaseHTTPRequestHandler):
         owner = m.owner(name)
         if owner is None or rest not in ("api/code", "api/halt", "api/go_on", "api/finish", "api/stop"):
             return self._refuse(404, "not found" if owner is not None or not name else f"no episode {name!r}")
+        # A CAN takeover waits for both arms to settle, then for each separately.
+        long_request = rest == "api/code" or (rest == "api/go_on" and body.get("takeover") is True)
         if isinstance(owner, Peer):
             path = url.path
-            if rest == "api/code":
+            if long_request:
                 return self._slowly(lambda: owner.ask("POST", path, raw or b"{}", timeout=CODE_LIMIT_S + 30.0))
             try:
                 return self._send(*owner.ask("POST", path, raw or b"{}", timeout=45.0))
@@ -521,8 +524,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._halt(owner, phase, raw or b"{}")
         if phase != "running":
             return self._refuse(409, f"the episode is not running: {phase}")
-        if rest == "api/code":
-            return self._slowly(lambda: owner.ask("POST", "/code", raw or b"{}", timeout=CODE_LIMIT_S))
+        if long_request:
+            return self._slowly(lambda: owner.ask("POST", rest[len("api"):], raw or b"{}", timeout=CODE_LIMIT_S))
         try:
             self._send(*owner.ask("POST", rest[len("api"):], raw or b"{}", timeout=30.0))
         except GONE as exc:

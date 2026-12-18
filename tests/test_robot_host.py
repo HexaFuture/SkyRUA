@@ -564,6 +564,38 @@ def test_a_motion_that_the_service_stopped_by_itself(slow):
     assert "3 秒" in slow.host.held["zh"] and "press Go on" in slow.host.held["en"]
 
 
+@pytest.mark.parametrize("blocked", ["read_only", "disabled", "simulated", "restore_off", "busy"])
+def test_urai_takeover_requires_available_robot(cells, blocked):
+    robot = cells.robot
+    robot.arms["right"]["ctrl_mode"] = "TEACHING_MODE(0x2)"
+    if blocked != "simulated":
+        robot.name = "AgileX PiPER-X dual arm"
+    robot.motion_allowed = blocked != "read_only"
+    robot.arms["left"]["enabled"] = blocked != "disabled"
+    if blocked == "busy":
+        robot.execution["state"] = "running"
+    status = robot.status
+    robot.status = lambda body=None: {**status(), "auto_prepare": {"restore_can": blocked != "restore_off"}}
+    assert cells.host.go_on(takeover=True)
+    assert not robot.drafts and not robot.executed
+
+
+def test_stop_during_urai_takeover(cells):
+    robot = cells.robot
+    robot.arms["left"]["ctrl_mode"] = "TEACHING_MODE(0x2)"
+    robot.name = "AgileX PiPER-X dual arm"
+    status = robot.status
+    robot.status = lambda body=None: {**status(), "auto_prepare": {"restore_can": True}}
+    robot.plan_s = 2
+    out = []
+    thread = threading.Thread(target=lambda: out.append(cells.host.go_on(takeover=True)))
+    thread.start()
+    until(lambda: robot.execution["state"] == "planning")
+    cells.host.stop()
+    thread.join(4)
+    assert out[0] and cells.host.held and robot.cancel_epoch and not robot.executed
+
+
 def test_an_arm_that_is_not_ready(cells):
     cells.robot.arms["left"]["ctrl_mode"] = "TEACHING"
     assert "by hand" in cells.stopped("goto", "right", by=(0.0, 0.0, 0.01))

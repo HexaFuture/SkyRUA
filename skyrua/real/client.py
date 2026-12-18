@@ -133,6 +133,12 @@ class Client:
                           {"expected_revision": draft, "expected_cancel_epoch": stops, "planning_only": planning_only},
                           PLAN_S, again=False)
 
+    def discard_preview(self, plan_id: str) -> None:
+        """Discard only the stationary preview we just made, even when URAI refreshed its observation."""
+        if self.state().get("preview_id") != plan_id:
+            raise ServiceError(409, "The preview changed during takeover.")
+        self._json("DELETE", "/api/draft", again=False)
+
     def execute(self, plan_id: str, stops: int) -> dict:
         """Start a plan; the execution, which goes on.  After NoAnswer it may or may not have begun, or begin yet."""
         return self._json("POST", "/api/execute", {"preview_id": plan_id, "cancel_epoch": stops, "watch_s": WATCH_S},

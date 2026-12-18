@@ -32,7 +32,7 @@ from ..vision.rgbd import DepthView, to_world
 from .client import Client, NoAnswer, ServiceError
 from .frames import HAND_TURN_MAX_DEG, from_rpy, hand_move, tcp_pose, to_rpy
 from .observation import Observation
-from .kinds import Kind, going_on, refuses_motion, trouble_of
+from .kinds import Kind, can_take_over, going_on, refuses_motion, teaching_arms, trouble_of
 
 #: The time of a motion is counted in steps of this (s).
 STEP_S = 0.04
@@ -179,10 +179,33 @@ class RealHost:
         if log:
             self.log({"kind": "held", "by": by, "why": en})
 
-    def go_on(self) -> tuple[str, str] | None:
+    def go_on(self, *, takeover: bool = False) -> tuple[str, str] | None:
         """Somebody has looked: cells may move the robot again.  What still stands in the way, if anything does."""
         looked_at = self.held
         self.hear(self.client.state())
+        if takeover:
+            if self.kind.name != "urai" or not can_take_over(self.status):
+                return trouble_of(self.status) or ("状态已变化，请查看当前模式。", "State changed. Check the current mode.")
+            self.stops = self.status["cancel_epoch"]
+            arms = teaching_arms(self.status)
+            self.hold("fault", "正在原位接管，请等待双臂静止。", "Taking control in place. Waiting for both arms to settle.")
+            looked_at = self.held
+            try:
+                # URAI restores CAN at the measured joints during preview. Never execute the plan.
+                plan = self._plan({a: {"primitive": "wait", "duration_s": STEP_S} for a in self.arm_names})
+                self.client.discard_preview(plan["id"])
+                self.hear(self.client.state())
+                self._check_halt()
+                if self.status["cancel_epoch"] != self.stops:
+                    raise self._stopped_there()
+            except (NotPlanned, Stop, ServiceError, NoAnswer) as exc:
+                reason = (f"接管未完成：{exc}", f"Takeover incomplete: {exc}")
+                if self.held is looked_at:
+                    self.hold("fault", *reason)
+                return reason
+            if going_on(self.status) or refuses_motion(self.status):
+                self.hold("fault", "未恢复控制，请检查服务状态。", "Control not restored. Check the service.")
+                return self.held["zh"], self.held["en"]
         trouble = trouble_of(self.status)
         if trouble:
             self.hold("fault", *trouble)
@@ -192,8 +215,10 @@ class RealHost:
                 return self.held["zh"], self.held["en"]
             self.held = None
         self.stops, self.told = self.status.get("cancel_epoch", 0), False
+        if takeover:
+            self._as_measured(arms, arms)
         self._as_measured([arm for arm in self.arm_names if self._moved_since(arm)])
-        self.log({"kind": "go_on"})
+        self.log({"kind": "go_on", "takeover": arms if takeover else []})
         return None
 
     def _moved_there(self, arm: str) -> Stop:

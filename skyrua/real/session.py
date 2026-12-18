@@ -35,7 +35,7 @@ from ..records import Records
 from .client import Client, NoAnswer, ServiceError
 from .eyes import Eyes
 from .host import RealHost
-from .kinds import KINDS, going_on, read_only, refuses_motion, simulated, trouble_of
+from .kinds import KINDS, can_take_over, going_on, read_only, refuses_motion, simulated, trouble_of
 
 #: How long Stop waits to hear that the arms stand still, and the end of a session for the same (s).
 STOP_S, CLOSE_S = 4.0, 14.0
@@ -234,13 +234,23 @@ class RobotSession(Episode):
     def _answer(self, path: str, body: dict) -> tuple[int, dict]:
         if path != "/go_on":
             return super()._answer(path, body)
-        if self.host is None or self.closing:
-            return 409, {"ok": False, "error": "not now"}
+        takeover = body.get("takeover") is True
+        with self.lock:
+            if self.host is None or self.closing or self.phase != "ready" or self.busy is not None:
+                return 409, {"ok": False, "error": "not ready or busy"}
+            if takeover:
+                self.host.halt.clear()
+                self.busy = {"zh": "正在原位接管", "en": "Taking control in place", "takeover": True}
+                self.touch()
         try:
-            trouble = self.host.go_on()
+            trouble = self.host.go_on(takeover=takeover)
         except (NoAnswer, ServiceError) as exc:
             return 409, {"ok": False, "error": str(exc), "zh": f"还不能继续：{exc}", "en": f"Not yet: {exc}"}
-        self.touch()
+        finally:
+            if takeover:
+                with self.lock:
+                    self.busy = None
+            self.touch()
         if trouble:
             return 409, {"ok": False, "error": trouble[1], "zh": trouble[0], "en": trouble[1]}
         return 200, {"ok": True}
@@ -301,7 +311,10 @@ class RobotSession(Episode):
 
     def _held(self) -> dict | None:
         trouble = trouble_of(self.host.status)
-        return {"by": "fault", "zh": trouble[0], "en": trouble[1]} if trouble else self.host.held
+        if not trouble:
+            return self.host.held
+        return {"by": "fault", "zh": trouble[0], "en": trouble[1],
+                "takeover": self.kind.name == "urai" and can_take_over(self.host.status)}
 
     def _arms(self) -> dict:
         out = {}

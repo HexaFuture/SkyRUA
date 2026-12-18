@@ -326,6 +326,34 @@ def test_a_camera_that_gives_no_picture(board):
     assert v.ask("GET", url + "api/frame/right_wrist.jpg")[1][:2] == b"\xff\xd8"
 
 
+def test_urai_takeover_is_explicit_and_requires_both_arms(board):
+    robot = F.FakeUrai()
+    for arm in robot.arms.values():
+        arm["ctrl_mode"] = "TEACHING_MODE(0x2)"
+    robot.name = "AgileX PiPER-X dual arm"
+    status = robot.status
+    robot.status = lambda body=None: {**status(), "auto_prepare": {"restore_can": True}}
+    v = board({"piper-x": {"kind": "urai", "url": robot.serve()}})
+    url = begin(v, "piper-x") + "api/"
+    held = v.get(url + "state")["board"]["held"]
+    assert "双臂" in held["zh"] and held["takeover"]
+    assert v.ask("POST", url + "go_on", {})[0] == 409 and not robot.drafts
+    sides = iter(["left", "right"])
+
+    def restore_one(method, path):
+        if path == "/api/preview":
+            robot.arms[next(sides)]["ctrl_mode"] = "CAN_CTRL(0x1)"
+
+    robot.before = restore_one
+    code, answer, _ = v.ask("POST", url + "go_on", {"takeover": True})
+    assert code == 409 and "右臂" in answer["zh"]
+    assert not v.get(url + "state")["board"]["robot"]["can_move"]
+    assert v.post(url + "go_on", {"takeover": True})["ok"]
+    assert v.get(url + "state")["board"]["robot"]["can_move"]
+    assert not robot.executed and not robot.preview and not robot.draft
+    assert len(robot.drafts) == 2 and all(spec["primitive"] == "wait" for d in robot.drafts for spec in d["arms"].values())
+
+
 def test_a_fault_is_shown_and_waits_for_a_person(board, bench):
     v = board(entry(bench))
     url = begin(v, bench.name)
