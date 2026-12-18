@@ -503,8 +503,8 @@ function column(place) {
           : held ? ['held', say(held)]
             : it.read_only ? ['held', L(['只读：可以看图，可以用 dry_run=True 试算，移动一律被拒绝。', 'Read-only: looking and dry_run=True work, every motion is refused.'])]
               : !real() ? ['', L(['这次会话不会让真的手臂动。', 'This session moves no real arm.'])]
-                : ['', it.kind === 'urai' && it.can_move ? L(['双臂 · CAN 控制', 'Both arms · CAN control']) : ''];
-    ui.band.className = 'band ' + (!it ? 'sim' : real() ? 'real' : 'sim') + (cls ? ' ' + cls : '');
+                : ['', ''];
+    ui.band.className = 'band ' + (!it ? 'sim' : real() ? 'real' : 'sim') + (cls ? ' ' + cls : it && real() ? ' quiet' : '');  // a real robot that works as it should has no band
     put(ui.bandkind, !it ? '…' : real() ? '' : L(['机器人仿真', 'SIMULATOR']));
     put(ui.bandtext, text); ui.bandtext.title = text;
     ui.goon.hidden = cut() || run.silent || !held || !!state.lost || !!state.busy || !!state.moving;
