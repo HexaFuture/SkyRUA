@@ -49,7 +49,7 @@ function startForm(root, {many = false, first = null, started, picked = () => {}
   root.classList.toggle('single-start', !many);
   const ui = (name) => root.querySelector('.' + name);
   let tasks = {}, groups = [], group = null, task = null, seed = '0', machine = 'auto', machines = [], busy = false;
-  let robots = [], robot = null, sure = null;  // the real robots; the one chosen (then no task is); asked once more
+  let robots = [], robot = null;  // the real robots; the one chosen (then no task is)
   let several = false;  // machines, two of which may have a robot of the same name
   const called = (r) => several ? `${r.name} (${r.machine})` : r.name;
   const ROBOTS = {name: 'robots', tasks: []}, there = () => robots.find((r) => keyOf(r) === robot);
@@ -139,14 +139,12 @@ function startForm(root, {many = false, first = null, started, picked = () => {}
     if (group === ROBOTS && !robot) begin();
   }
   function offline() { knows(robots.map((r) => away(r, '和看板的连接断了', 'no connection to the board'))); render(); }  // nothing is known of them now
-  function calm() { clearTimeout(sure); sure = null; }
   async function startRobot() {
     const r = there(), instruction = ui('goaltext').value.trim();
     if (busy || !r) return;
     if (r.run) return started([{name: r.run, url: r.url}]);
     if (!instruction) { ui('told').textContent = L(['先写下目标', 'write the goal first']); ui('goaltext').focus(); return; }
-    if (!r.simulated && !sure) { sure = setTimeout(() => { calm(); render(); }, 8000); return render(); }  // a real one: once more
-    calm(); busy = true;
+    busy = true;
     ui('told').textContent = '';
     render();
     const a = await post('/api/start', {robot: r.name, instruction, machine: r.machine});
@@ -182,13 +180,12 @@ function startForm(root, {many = false, first = null, started, picked = () => {}
 
   function renderRobot() {
     const r = there();
-    ui('go').className = 'act go' + (sure ? ' sure' : '');
+    ui('go').className = 'act go';
     if (!r) { put(ui('go'), robots.length ? L(['先选一台机器人', 'Choose a robot first']) : L(['现在没有机器人', 'No robot is there now'])); ui('go').disabled = true; return; }
     const [, state] = robotState(r), free = !r.run;
     put(ui('go'), busy ? L(['正在连接…', 'connecting…']) : !free ? L(['进入正在进行的会话', 'Open the running session'])
       : !r.reachable ? `${called(r)}: ${state}` : r.simulated ? L([`开始：${called(r)}，仿真`, `Start: ${called(r)}, simulator`])
-        : sure ? L([`${called(r)} 的急停旁边有人吗？有人，开始`, `Is somebody at the emergency stop of ${called(r)}? Yes, start`])
-          : L([`在真实机器人上开始：${called(r)}`, `Start on the REAL robot: ${called(r)}`]));
+        : L([`在真实机器人上开始：${called(r)}`, `Start on the REAL robot: ${called(r)}`]));
     ui('go').disabled = busy || (free && !r.reachable);
     ui('goaltext').placeholder = L(['例如：把红色方块放进碗里', 'for example: put the red block into the bowl']);
     ui('goaltext').disabled = !free;

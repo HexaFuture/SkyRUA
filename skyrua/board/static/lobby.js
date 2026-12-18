@@ -35,12 +35,7 @@ function robotText(r) {
   return [at('### 怎么操控', '### How it is worked'),
     '- ' + at('和仿真一样写 Python：看图、换算坐标、移动手臂。点「开始」连上它，再写代码。', 'By writing Python, as in the simulator: look at the pictures, turn pixels into points, move the arms. Press Start to connect to it.'),
     '- ' + at('一台机器人同时只有一个会话。没有自动判分，做完由操作的人说明完成了没有。', 'One session at a time. Nobody judges the result: whoever worked it says at the end whether it is done.'),
-    at('### 安全', '### Safety'),
-    ...(r.simulated ? ['- ' + at('这是机器人的仿真，不会让真的手臂动。', 'This one is a simulator of the robot: it moves no real arm.')] : [
-      '- ' + at('**用它的时候，急停旁边要一直有人。**页面上的「停」不是急停。', '**Somebody stands at its emergency stop the whole time.** The page’s STOP is not one.'),
-      '- ' + at('不要把手伸进手臂的活动范围，会话开着的时候更不要；别的程序也可能让它动。', 'Nobody reaches into the arms’ space, least of all while a session is open; another program may move them too.'),
-      '- ' + at('关掉网页不会让它停下：先按「停」。', 'Closing the page does not stop it: press STOP first.')]),
-    '- ' + at(`最快每秒 ${Math.round(100 * r.speed_m_s)} 厘米。规划只避开桌面和手臂自己，不知道桌上的物体。`, `At most ${Math.round(100 * r.speed_m_s)} cm/s. Motions are planned around the table and the arms, not around the objects.`),
+    ...(r.simulated ? ['- ' + at('这是机器人的仿真，不会让真的手臂动。', 'This one is a simulator of the robot: it moves no real arm.')] : []),
   ].join('\n\n').replace(/\n\n- /g, '\n- ');
 }
 function showRobot(r) {

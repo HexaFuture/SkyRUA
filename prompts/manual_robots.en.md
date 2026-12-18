@@ -3,16 +3,11 @@
 A real robot of this board is driven by writing Python, with the same calls as the simulated one: a two-arm PiPER-X, or a single Franka arm. A red band across the page says REAL ROBOT; a grey one, that it is a robot's simulator.
 Time does not stand still between two runs, nothing can be reset, and nobody judges the result.
 
-## Before you start
-- On a real robot somebody stands at its emergency stop the whole time. The red STOP of the page is not one: it stops this robot, whoever started the motion, but only as long as the network carries it.
-- Nobody reaches into the arms' space, least of all while a session is open: arms that stand still can move at the next run, and another program may move them too.
-- Closing the page or losing the connection does not stop the robot: the code that is running goes on. Press STOP first.
-
 ## The way through
 1. In the lobby choose the robot, write the goal and press start. That moves nothing. One robot has one session at a time; a second visitor can open the running one.
 2. Read "The robot": the goal, where the bases, the table and the cameras are, and which way x and y run in the picture. Then the quick reference under "Prompt": the calls, the coordinates and how far the arms reach, in short.
 3. Press "Write code". Run `print(robot.state()); robot.look('all', tile=True)` first.
-4. Try each motion with `dry_run=True`, then run it, then look at the new picture before the next one.
+4. Write the code that moves it, then look at the new picture before the next one.
 5. When the goal is reached, or cannot be, press "Finish" and say "done" or "not done", with a line about what you saw. The arms stay where they are.
 
 ## The page of a robot
