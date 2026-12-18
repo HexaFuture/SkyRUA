@@ -302,8 +302,5 @@ def brief(args, kwargs, limit: int = 300) -> str:
         text = repr(v)
         return text if len(text) <= 80 else text[:77] + "..."
 
-    try:
-        text = ", ".join([one(a) for a in args] + [f"{k}={one(v)}" for k, v in kwargs.items() if v is not None])
-    except Exception:  # noqa: BLE001 - only for the record
-        text = "?"
+    text = ", ".join([one(a) for a in args] + [f"{k}={one(v)}" for k, v in kwargs.items() if v is not None])
     return text if len(text) <= limit else text[: limit - 3] + "..."

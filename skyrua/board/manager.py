@@ -551,9 +551,6 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 128
 
-    def handle_error(self, request, client_address) -> None:
-        pass  # a visitor who hung up
-
 
 def serve(host: str, port: int, handler) -> None:
     """Listen on one address for good; one that is not there yet (a VPN's) is tried again."""

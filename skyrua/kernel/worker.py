@@ -247,16 +247,13 @@ def main(argv: list[str]) -> None:
     locked, note = confine(sorted({sys.prefix, sys.base_prefix, sys.exec_prefix, str(root / "skyrua"),
                                    "/usr/lib", "/usr/lib64", "/lib", "/lib64", "/usr/share/zoneinfo",
                                    "/etc/ld.so.cache", "/etc/localtime", "/dev/null", "/dev/urandom"}), [str(workspace)])
-    # what cells may import is loaded here; OpenCV is not in every installation
+    # what cells may import is loaded here
     import json  # noqa: F401
     import random  # noqa: F401
     import statistics  # noqa: F401
 
-    try:
-        import cv2
-        cv2.setNumThreads(2)
-    except Exception:  # noqa: BLE001
-        pass
+    import cv2
+    cv2.setNumThreads(2)
     worker = Worker(conn, workspace, cpu_s, argv[4])
     worker.wire.tell(conn, "ready", os.getpid(), locked, note)
     worker.serve()

@@ -101,7 +101,7 @@ class BoardEpisode(Episode):
 
     def _log_state(self, seq: int, obs: dict[str, Any], action: dict | None) -> None:
         record = {"seq": seq, "step": self.bridge.actions_out}
-        for key, value in (obs.get("state") or {}).items():
+        for key, value in obs["state"].items():
             if key.endswith(("_arm_joint_state", "_ee_pose", "_ee_joint_state")):
                 record[key] = [round(float(v), 5) for v in np.asarray(value, float).reshape(-1)]
         if action is not None:

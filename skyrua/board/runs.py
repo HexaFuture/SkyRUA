@@ -68,10 +68,7 @@ class NotStarted(Exception):
 
 
 def boot_id() -> str:
-    try:
-        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
-    except OSError:
-        return ""
+    return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
 
 
 def start_ticks(pid: int) -> int | None:
@@ -142,7 +139,7 @@ class Run:
     # -- the process -------------------------------------------------------------------------------
     @property
     def state_of_note(self) -> str:
-        return str(self.note.get("state", "failed"))
+        return str(self.note["state"])
 
     def save(self, **changes) -> None:
         """Note it, also for the next manager; a disk that takes nothing any more keeps nobody from ending the run."""
@@ -237,11 +234,11 @@ class Run:
     # -- the episode's server ----------------------------------------------------------------------
     def connect(self) -> dict | None:
         if self.worker is None:
-            try:
+            try:  # written whole (os.replace) once the episode listens
                 self.worker = json.loads((self.dir / "worker.json").read_text())
-                self.heard = time.time()
-            except (OSError, ValueError):
+            except FileNotFoundError:
                 return None
+            self.heard = time.time()
         return self.worker
 
     def ask(self, method: str, path: str, body: bytes | None = None, timeout: float = 30.0) -> tuple[int, bytes, str]:
@@ -308,9 +305,9 @@ class Run:
             for line in (record / "cells.jsonl").read_text().splitlines() if record is not None else ():
                 c = json.loads(line)
                 cells.append({"n": c["cell"], "code": c["code"], "output": c["output"][:16_000], "error": c["error"],
-                              "pictures": c.get("pictures", []), "running": False, "steps": c["step_after"] - c["step_before"],
+                              "pictures": c["pictures"], "running": False, "steps": c["step_after"] - c["step_before"],
                               "seconds": round(c["seconds"], 1)})
-        except (OSError, ValueError, KeyError):
+        except (OSError, ValueError):  # not there yet, or its last line half written
             pass
         return {"rev": len(cells), "cells": cells[-30:]}
 
@@ -327,9 +324,9 @@ class Run:
 
     def _read(self, name: str) -> dict | None:
         record = self.record()
-        try:
+        try:  # written whole (os.replace) when it is written at all
             return json.loads((record / name).read_text()) if record is not None else None
-        except (OSError, ValueError):
+        except FileNotFoundError:
             return None
 
     def _final(self) -> dict | None:
@@ -551,10 +548,7 @@ class Machine:
     def _find(self) -> None:
         """The runs on disk: the live ones go on under this manager, the others are history."""
         for path in sorted(self.root.glob("*/run.json"), key=lambda p: p.stat().st_mtime)[-300:]:
-            try:
-                note = json.loads(path.read_text())
-            except (OSError, ValueError):
-                continue
+            note = json.loads(path.read_text())  # written whole (write_json)
             note.setdefault("created", path.stat().st_mtime)
             note.setdefault("machine", self.name)
             note.setdefault("state", "started")
@@ -749,13 +743,8 @@ class Machine:
 
 
 def ram_free_gb() -> float:
-    try:
-        for line in Path("/proc/meminfo").read_text().splitlines():
-            if line.startswith("MemAvailable:"):
-                return int(line.split()[1]) / (1 << 20)
-    except (OSError, ValueError):
-        pass
-    return float(1 << 20)
+    return next(int(line.split()[1]) for line in Path("/proc/meminfo").read_text().splitlines()
+                if line.startswith("MemAvailable:")) / (1 << 20)
 
 
 #: RoboDojo's capability dimensions and their tasks, as its scripts/internal/task_inventory.py groups them.

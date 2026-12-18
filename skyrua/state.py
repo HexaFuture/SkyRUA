@@ -38,27 +38,15 @@ class Snapshot:
 
 
 def parse_obs(obs: dict[str, Any], seq: int, step: int | None = None) -> Snapshot:
-    state = obs.get("state") or {}
+    state = obs["state"]
     arms = {}
     for arm in ARMS:
-        joints = np.asarray(state.get(f"{arm}_arm_joint_state", [0.0] * 6), float).reshape(-1)[:6]
-        ee = state.get(f"{arm}_ee_pose")
-        flange = pose_from_xyzwxyz(ee) if ee is not None and len(ee) >= 7 else np.eye(4)
-        grip = state.get(f"{arm}_ee_joint_state", [1.0])
-        try:
-            g = float(np.asarray(grip, float).reshape(-1)[0])
-        except (TypeError, ValueError, IndexError):
-            g = 1.0
+        joints = np.asarray(state[f"{arm}_arm_joint_state"], float).reshape(-1)[:6]
+        flange = pose_from_xyzwxyz(state[f"{arm}_ee_pose"])
+        g = float(np.asarray(state[f"{arm}_ee_joint_state"], float).reshape(-1)[0])
         arms[arm] = ArmReading(joints=joints, flange=flange, gripper=g)
-    images = {}
-    for key, name in CAMERA_KEYS.items():
-        try:
-            color = obs["vision"][key]["color"]
-        except (KeyError, TypeError):
-            continue
-        arr = np.asarray(color)
-        if arr.ndim == 3 and arr.shape[2] >= 3:
-            images[name] = np.ascontiguousarray(arr[:, :, :3]).astype(np.uint8, copy=False)
+    images = {name: np.ascontiguousarray(np.asarray(obs["vision"][key]["color"])[:, :, :3]).astype(np.uint8, copy=False)
+              for key, name in CAMERA_KEYS.items()}
     instruction = obs.get("instruction") or ""
     if isinstance(instruction, (list, tuple)):
         instruction = instruction[0] if instruction else ""
