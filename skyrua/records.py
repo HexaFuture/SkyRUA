@@ -62,12 +62,16 @@ class Records:
         root.mkdir(parents=True, exist_ok=True)
         path = root / name
         n = 1
-        while path.exists():
-            n += 1
-            path = root / f"{name}-{n}"
+        while True:
+            try:
+                path.mkdir()
+                break
+            except FileExistsError:
+                n += 1
+                path = root / f"{name}-{n}"
         self.dir = path
         for sub in ("cells", "pictures", "frames", "workspace"):
-            (path / sub).mkdir(parents=True)
+            (path / sub).mkdir()
         self.workspace = path / "workspace"
         self._lock = threading.Lock()
         self._files: dict[str, Any] = {}
