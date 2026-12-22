@@ -59,14 +59,14 @@ function startForm(root, {many = false, first = null, started, picked = () => {}
   ui('layout').onchange = ui('count').onchange = () => { tidy(); render(); };
 
   function choose(name) {
-    task = name; robot = null; calm();
+    task = name; robot = null;
     if (!(seed in tasks[name].layouts)) seed = Object.keys(tasks[name].layouts)[0];
     if (!group || !group.tasks.includes(name)) open(groups.find((g) => g.tasks.includes(name)));
     tidy(); render();
     picked(task, tasks[task]);
   }
   function chooseRobot(key) {
-    robot = key; calm();
+    robot = key;
     if (group !== ROBOTS) open(ROBOTS);
     render();
     picked(null, there());
