@@ -7,8 +7,9 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/static/common.css">
 <link rel="stylesheet" href="/static/lobby.css">
+<link rel="stylesheet" href="/static/duplex_prompt.css?v=rua1">
 </head>
-<body>
+<body class="dp-lobby">
 <header id="top">
   <h1 id="title" data-zh="RoboDojo 执行看板" data-en="RoboDojo board">RoboDojo board</h1>
   <nav id="views" role="tablist">
@@ -20,6 +21,7 @@
   <div id="machines"></div>
   <button id="lang" aria-label="language">EN</button>
 </header>
+<section id="duplex-bar" aria-label="Dynamic Prompt"></section>
 
 <main id="main">
   <ol id="steps">
@@ -62,5 +64,6 @@
 <script src="/static/common.js"></script>
 <script src="/static/start.js"></script>
 <script src="/static/lobby.js"></script>
+<script src="/static/duplex_prompt.js?v=rua1"></script>
 </body>
 </html>

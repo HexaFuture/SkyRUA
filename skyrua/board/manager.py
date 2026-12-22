@@ -83,6 +83,41 @@ ROBOTS = CHECKOUT / "config/robots.json"
 GONE = (OSError, http.client.HTTPException)
 
 
+DUPLEX_URL = os.environ.get("QWEN4_DUPLEX_URL", "http://127.0.0.1:8082").rstrip("/")
+DUPLEX_KEY_FILE = Path(os.environ.get("QWEN4_KEY_FILE", "~/.config/systemd/user/qwen4-uncensored.key")).expanduser()
+
+
+def _duplex_allowed_path(subpath: str) -> bool:
+    if not subpath or ".." in subpath or subpath.startswith("/"):
+        return False
+    return subpath == "health" or subpath.startswith(("v1/duplex/", "v1/skyrua/"))
+
+
+def _proxy_duplex(method: str, subpath: str, query: str = "", body: bytes | None = None,
+                  timeout: float = 125.0) -> tuple[int, bytes, str]:
+    where = urlparse(DUPLEX_URL)
+    host, port = where.hostname or "127.0.0.1", where.port or 8082
+    target = "/" + subpath + (f"?{query}" if query else "")
+    headers: dict[str, str] = {}
+    key = os.environ.get("STRATA_API_KEY", "").strip()
+    if not key and DUPLEX_KEY_FILE.exists():
+        try:
+            key = DUPLEX_KEY_FILE.read_text(encoding="utf-8").strip()
+        except OSError:
+            key = ""
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    link = http.client.HTTPConnection(host, port, timeout=timeout)
+    try:
+        link.request(method, target, body=body, headers=headers)
+        ans = link.getresponse()
+        return ans.status, ans.read(), ans.getheader("Content-Type") or "application/json; charset=utf-8"
+    finally:
+        link.close()
+
+
 def refusal(zh: str, en: str, code: int = 200, **more) -> tuple[dict, int]:
     """No, for people to read in both languages, and its HTTP status."""
     return {"ok": False, "error": en, "zh": zh, "en": en, **more}, code
@@ -436,6 +471,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._prompt(kind, first("quick") == "1", first("lang", "en"))
         if url.path == "/api/help":
             return self._help(first("lang", "en"))
+        if url.path.startswith("/api/duplex/"):
+            sub = url.path[len("/api/duplex/"):]
+            if not _duplex_allowed_path(sub):
+                return self._refuse(404, "not found")
+            try:
+                return self._send(*_proxy_duplex("GET", sub, url.query, timeout=15.0))
+            except GONE as exc:
+                return self._refuse(502, f"qwen4-duplex does not answer: {exc}")
         if not url.path.startswith("/s/"):
             return self._refuse(404, "not found")
         name, _, rest = url.path[len("/s/"):].partition("/")
@@ -502,6 +545,14 @@ class Handler(BaseHTTPRequestHandler):
         m = self.manager
         if url.path == "/api/start":
             return self._json(*m.start_robot(body)) if body.get("robot") else self._json(m.start(body))
+        if url.path.startswith("/api/duplex/"):
+            sub = url.path[len("/api/duplex/"):]
+            if not _duplex_allowed_path(sub):
+                return self._refuse(404, "not found")
+            try:
+                return self._send(*_proxy_duplex("POST", sub, url.query, raw or b"{}", timeout=125.0))
+            except GONE as exc:
+                return self._refuse(502, f"qwen4-duplex does not answer: {exc}")
         name, _, rest = url.path[len("/s/"):].partition("/") if url.path.startswith("/s/") else ("", "", "")
         owner = m.owner(name)
         if owner is None or rest not in ("api/code", "api/halt", "api/go_on", "api/finish", "api/stop"):

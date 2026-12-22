@@ -32,6 +32,7 @@ These have defaults:
   The plans keep to it: with a small one the joints' speed, and not the hand's, often sets the pace.
 * ``gripper_speed_m_s``: 0.05, which is also the most; how fast the fingers close and open.
 * ``grasp_force_n``: 20; how hard they close, 40 at most.
+* ``gripper_max_width_m``: optional soft cap on gripper opening in metres (e.g. 0.078 to stay clear of the 80 mm stop).
 * ``max_speed_m_s``: 0.25; no motion takes the TCP faster, whatever is asked for: a higher ``speed_m_s`` in the board's
   config/robots.json is cut to this.
 """
@@ -51,6 +52,7 @@ from .driver import GRIPPER_FORCE_LIMIT_N, GRIPPER_SPEED_LIMIT_M_S
 #: What a number in the file may be, from and to: a length in millimetres, for one, is none of these
 RANGES = {"table_z": (-2.0, 2.0), "tool_length_m": (0.06, 0.5), "tip_past_tcp_m": (0.0, 0.2), "dynamics_factor": (0.01, 1.0),
           "gripper_speed_m_s": (0.01, GRIPPER_SPEED_LIMIT_M_S), "grasp_force_n": (1.0, GRIPPER_FORCE_LIMIT_N),
+          "gripper_max_width_m": (0.01, 0.08),
           "max_speed_m_s": (0.01, 1.0), "width": (1, 4096), "height": (1, 4096), "fps": (1, 300),
           "temporal_filter_alpha": (0.01, 1.0)}
 POSES = ("t_world_base", "t_world_camera", "t_flange_camera")
@@ -88,6 +90,7 @@ class Rig:
     dynamics_factor: float = 0.1
     gripper_speed_m_s: float = 0.05
     grasp_force_n: float = 20.0
+    gripper_max_width_m: float | None = None
     max_speed_m_s: float = 0.25
 
     def arm(self) -> Fr3:

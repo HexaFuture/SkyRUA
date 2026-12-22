@@ -7,8 +7,9 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/static/common.css">
 <link rel="stylesheet" href="/static/board.css">
+<link rel="stylesheet" href="/static/duplex_prompt.css?v=rua1">
 </head>
-<body>
+<body class="dp-board">
 <header id="top">
   <a class="button back" href="/" title="/">←&nbsp;<span data-zh="全部对局" data-en="All episodes"></span></a>
   <button id="stopall" hidden></button>
@@ -22,6 +23,7 @@
   <a id="totwo" class="button one" href="/two/" data-zh="左右双栏" data-en="Two columns"></a>
   <button id="lang" aria-label="language">EN</button>
 </header>
+<section id="duplex-bar" aria-label="Dynamic Prompt"></section>
 
 <div id="told" role="alert" hidden></div>
 <main id="columns"></main>
@@ -37,7 +39,7 @@
     <span class="chip" data-ui="phase" role="status">…</span>
     <button data-ui="next" data-zh="再开一局…" data-en="Next…" hidden></button>
     <button data-ui="finish"></button>
-    <button data-ui="report" data-zh="结束…" data-en="Finish…" hidden></button>
+    <button data-ui="report" data-zh="结束" data-en="End" hidden></button>
     <button class="two" data-ui="change" data-zh="换一局" data-en="Change"></button>
   </div>
 
@@ -95,7 +97,7 @@
           <button class="open" data-ui="readprompt" data-zh="提示词" data-en="Prompt"></button>
         </div>
       </div>
-      <div class="read" data-ui="reporting" hidden>
+      <div class="read" data-ui="reporting" hidden style="display:none!important">
         <div class="doc">
           <h3 data-zh="任务完成了吗？" data-en="Is it done?"></h3>
           <p data-zh="没有自动判分。请再看一眼画面，然后写下你看到的。" data-en="Nobody judges it. Look at the pictures once more, then write what you saw."></p>
@@ -164,6 +166,7 @@
 
 <script src="/static/common.js"></script>
 <script src="/static/start.js"></script>
-<script src="/static/board.js"></script>
+<script src="/static/board.js?v=noreport2"></script>
+<script src="/static/duplex_prompt.js?v=rua1"></script>
 </body>
 </html>

@@ -180,7 +180,8 @@ def build_service(*, rig_path: str | None, sim: bool, allow_motion: bool) -> Fra
 
     rig = load_rig(rig_path)
     driver = FrankyDriver(rig.robot_ip, realtime=rig.realtime, dynamics_factor=rig.dynamics_factor,
-                          gripper_speed_m_s=rig.gripper_speed_m_s, grasp_force_n=rig.grasp_force_n)
+                          gripper_speed_m_s=rig.gripper_speed_m_s, grasp_force_n=rig.grasp_force_n,
+                          gripper_max_width_m=rig.gripper_max_width_m, arm=rig.arm())
     cameras = {name: RealSenseCamera(mount) for name, mount in rig.cameras.items()}
     return FrankaService(rig, driver, cameras, allow_motion=allow_motion)
 

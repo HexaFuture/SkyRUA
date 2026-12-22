@@ -1,0 +1,368 @@
+/* Dynamic Prompt & Qwen4 Duplex VLA control bar embedded inside SkyRUA board pages.
+   Uses SkyRUA's existing design tokens from common.css; zero impact when absent. */
+/* Hide "左右双栏" buttons */
+#two, #totwo { display: none !important; }
+
+/* Lobby: allow full-size 4:3 cameras with zero dead whitespace below */
+body.dp-lobby, body:has(#duplex-bar):has(#main) {
+  display: flex;
+  flex-direction: column;
+  height: auto;
+  min-height: 100vh;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+body.dp-lobby #top, body:has(#duplex-bar):has(#main) #top {
+  min-height: 3.5rem;
+  flex: none;
+}
+body.dp-lobby #main, body:has(#duplex-bar):has(#main) #main {
+  flex: none;
+  height: auto;
+  min-height: 0;
+}
+body.dp-lobby #steps, body:has(#duplex-bar):has(#main) #steps {
+  display: none;
+}
+body.dp-lobby #start, body:has(#duplex-bar):has(#main) #start {
+  height: auto;
+}
+body.dp-lobby #task, body.dp-lobby #runs,
+body:has(#duplex-bar):has(#main) #task, body:has(#duplex-bar):has(#main) #runs {
+  max-height: 28rem;
+  overflow: auto;
+}
+body.dp-lobby #guide, body:has(#duplex-bar):has(#main) #guide {
+  flex: 1 1 auto;
+  min-height: 70vh;
+}
+
+body.dp-board, body:has(#duplex-bar):has(#columns) {
+  grid-template-rows: 3.75rem auto auto minmax(0, 1fr);
+}
+
+#duplex-bar {
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  padding: .45rem .75rem;
+  display: flex;
+  flex-direction: column;
+  gap: .35rem;
+  min-width: 0;
+  z-index: 3;
+}
+
+.dp-main {
+  display: flex;
+  align-items: stretch;
+  gap: .45rem;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.dp-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  font-size: .8rem;
+  font-weight: 700;
+  padding: 0 .55rem;
+  border-radius: .4rem;
+  background: var(--accent-soft);
+  color: var(--accent);
+  white-space: nowrap;
+  align-self: center;
+  min-height: 2.1rem;
+}
+
+.dp-input {
+  flex: 1 1 18rem;
+  min-width: 13rem;
+  min-height: 2.25rem;
+  max-height: 5.5rem;
+  resize: vertical;
+  font: .9rem/1.35 inherit;
+  color: var(--ink);
+  background: var(--ground);
+  border: 1px solid var(--line);
+  border-radius: .45rem;
+  padding: .35rem .6rem;
+}
+.dp-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+  background: var(--panel);
+}
+
+.dp-select {
+  font: .84rem/1.2 var(--mono);
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: .45rem;
+  padding: 0 .5rem;
+  min-height: 2.25rem;
+  max-width: 12.5rem;
+}
+
+.dp-actions {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+  flex-wrap: wrap;
+}
+
+.dp-check {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  font-size: .78rem;
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: pointer;
+  padding: 0 .2rem;
+  user-select: none;
+}
+
+#duplex-bar button.dp-btn {
+  min-height: 2.25rem;
+  padding: 0 .62rem;
+  font-size: .83rem;
+  font-weight: 600;
+  border-radius: .45rem;
+}
+#duplex-bar button.dp-btn.dp-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+#duplex-bar button.dp-btn.dp-warn {
+  background: var(--warn-soft);
+  border-color: #d9a04e;
+  color: var(--warn);
+}
+#duplex-bar button.dp-btn.dp-warn.sure {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: #fff;
+}
+#duplex-bar button.dp-btn.dp-stop {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: #fff;
+}
+#duplex-bar button.dp-link {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: .78rem;
+  min-height: 1.5rem;
+  padding: 0 .3rem;
+}
+#duplex-bar button.dp-link:hover {
+  color: var(--accent);
+}
+#duplex-bar button.dp-btn.dp-watch.on {
+  background: var(--good-soft);
+  border-color: #7cc49b;
+  color: var(--good);
+}
+#duplex-bar button.dp-btn.small {
+  min-height: 1.75rem;
+  padding: 0 .5rem;
+  font-size: .78rem;
+}
+
+.dp-status {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  font-size: .79rem;
+  color: var(--muted);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.dp-pill {
+  padding: .08rem .46rem;
+  border-radius: .75rem;
+  background: #e6eaef;
+  color: var(--ink);
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.dp-pill.ok { background: var(--good-soft); color: var(--good); }
+.dp-pill.warn { background: var(--warn-soft); color: var(--warn); }
+.dp-pill.err { background: var(--bad-soft); color: var(--bad); }
+.dp-pill.mono { font-family: var(--mono); font-weight: 500; }
+
+.dp-obs {
+  flex: 1 1 14rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  color: var(--ink);
+}
+
+.dp-history {
+  display: flex;
+  align-items: center;
+  gap: .3rem;
+  flex-wrap: wrap;
+  font-size: .78rem;
+}
+#duplex-bar button.dp-chip {
+  min-height: 1.55rem;
+  padding: 0 .48rem;
+  font-size: .76rem;
+  font-weight: 500;
+  border-radius: .75rem;
+  background: var(--ground);
+  color: var(--muted);
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#duplex-bar button.dp-chip:hover {
+  color: var(--ink);
+  border-color: var(--accent);
+}
+
+.dp-drawer {
+  border-top: 1px dashed var(--line);
+  padding-top: .4rem;
+  display: flex;
+  flex-direction: column;
+  gap: .35rem;
+  max-height: 26rem;
+  overflow: auto;
+}
+.dp-drawer-head {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  font-size: .82rem;
+}
+.dp-code {
+  margin: 0;
+  padding: .45rem .6rem;
+  border-radius: .4rem;
+  background: var(--ground);
+  font: .79rem/1.4 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.dp-think-head {
+  font-size: .8rem;
+  color: var(--muted);
+}
+.dp-think {
+  margin: 0;
+  padding: .45rem .6rem;
+  border-left: 3px solid var(--accent);
+  background: var(--ground);
+  font: .79rem/1.45 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  max-height: 11rem;
+  overflow: auto;
+  flex-shrink: 0;
+}
+.dp-trace-think {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: .1rem 0 .35rem;
+  padding-left: .5rem;
+  border-left: 2px solid var(--line);
+}
+.dp-trace {
+  margin: 0;
+  padding-left: 1.2rem;
+  font: .76rem/1.35 var(--mono);
+  color: var(--muted);
+}
+.dp-trace li {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dp-msg {
+  font-size: .8rem;
+  color: var(--accent);
+}
+.dp-msg.err {
+  color: var(--bad);
+}
+
+.dp-cams {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: .5rem;
+  padding: .2rem 0 0;
+  width: 100%;
+}
+.dp-cam-card {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: min(50%, calc((100vh - 15rem) * 4 / 3));
+  aspect-ratio: 4 / 3;
+  background: transparent;
+  border-radius: .5rem;
+  overflow: hidden;
+  cursor: zoom-in;
+  border: 1px solid var(--line);
+}
+.dp-cam-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.dp-cam-label {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, .62);
+  color: #fff;
+  font: .74rem/1.4 var(--mono);
+  padding: 2px .48rem;
+  border-radius: 0 .35rem 0 0;
+}
+.dp-cam-zoom {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 20, 28, .82);
+  display: grid;
+  place-items: center;
+  z-index: 30;
+  cursor: zoom-out;
+  padding: 1rem;
+}
+.dp-cam-zoom img {
+  max-width: 96vw;
+  max-height: 92vh;
+  border-radius: .45rem;
+  background: #000;
+}
+
+@media (max-width: 900px) {
+  .dp-input { flex-basis: 100%; }
+  .dp-actions { width: 100%; }
+  .dp-cams { flex-direction: column; }
+  .dp-cam-card { max-width: 100%; width: 100%; }
+}
+
+/* Hide manual code editor when API prompt bar (#duplex-bar) is active */
+body:has(#duplex-bar) .write [data-ui="calls"],
+body:has(#duplex-bar) .write textarea[data-ui="code"],
+body:has(#duplex-bar) .write .runrow {
+  display: none !important;
+}
+.dp-effort { max-width: 7.0rem; }
+.dp-mode { max-width: 11.5rem; }

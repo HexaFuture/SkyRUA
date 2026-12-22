@@ -351,6 +351,7 @@ function column(place) {
   twice(ui.bootstop, ['取消启动', 'Cancel'], ['确定取消？', 'Really?'], () => post(api() + 'stop'));
   // the task's official description, in place of the code box: the pictures stay beside it
   function showAside(what) {  // 'write', 'read' or 'report'
+    if (what === 'report') what = 'write';
     aside = what;
     ui.write.hidden = what !== 'write'; ui.read.hidden = what !== 'read'; ui.reporting.hidden = what !== 'report';
     label(ui.toread, what === 'read' ? ['回到代码', 'To the code'] : robot() ? ['机器人', 'The robot'] : ['任务说明', 'The task']);
@@ -363,7 +364,6 @@ function column(place) {
     const facts = state && state.facts;
     if (!facts) return L(['连上机器人之后，这里显示它的底座、桌面和相机在哪里。', 'Once the robot is connected, this says where its bases, the table and the cameras are.']);
     return [L(['### 目标', '### The goal']), state.task.instruction,
-      '- ' + L(['没有自动判分，达到目标也不会自动结束：看过画面之后点「结束」，说明完成了还是没有完成。', 'Nobody judges it, and nothing ends by itself when it is reached: look at the pictures, then press “Finish” and say whether it is done.']),
       ...(real() ? [] : ['- ' + L(['这是机器人的仿真，不会让真的手臂动。', 'It is the robot’s simulator: it moves no real arm.'])]),
       ...(state.robot.read_only ? ['- ' + L(['**只读**：可以看图、可以试算，所有移动都会被拒绝（机器人端的服务启动时没有允许运动）。', '**Read-only**: looking and dry runs work, every motion is refused (its service was started without leave to move).'])] : []),
       L(['### 这台机器人', '### The robot']), ...facts[lang === 'en' ? 'en' : 'zh'].map((line) => '- ' + line),
@@ -382,7 +382,18 @@ function column(place) {
     ui.readtext.dataset.height = ui.readtext.clientHeight;
   }
   ui.toread.onclick = () => read(aside !== 'read');
-  ui.report.onclick = () => { if (!DOUBLE) show('work'); ui.reporterror.textContent = ''; showAside('report'); ui.note.focus(); };
+  ui.report.onclick = async () => {
+    try {
+      await fetch('/api/duplex/v1/skyrua/halt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: 'board_end_click' }),
+      }).catch(() => {});
+    } catch (_) {}
+    const r = await post(api() + 'stop');
+    if (!r.ok) { flash(r.error); return; }
+    window.location.href = '/';
+  };
   ui.notyet.onclick = () => read(false);
   ui.done.onclick = () => report(true);
   ui.notdone.onclick = () => report(false);
@@ -523,7 +534,8 @@ function column(place) {
   }
   function render() {
     const phase = run ? run.phase : 'none', ended = ENDED.includes(phase), working = busy();
-    if (ended && (phase === 'failed' ? lastPhase !== phase : lastPhase && !ENDED.includes(lastPhase))) endOpen = true;
+    if (ended && robot() && lastPhase && !ENDED.includes(lastPhase) && phase !== 'failed') { window.location.href = '/'; return; }
+    if (ended && (phase === 'failed' ? lastPhase !== phase : (!robot() && lastPhase && !ENDED.includes(lastPhase)))) endOpen = true;
     lastPhase = phase;
     ui.endsheet.hidden = !(ended && endOpen);
     ui.next.hidden = !ended;

@@ -1,24 +1,16 @@
 # 5. Acting
 
-**One motion, then look**, until you know this scene. Try every new pose with `dry_run=True` first, read what it
-says, then run the same line without it. Say to yourself where the arm will pass: the service checks the joint
-limits, the table and the arm's own links, and knows **nothing about the objects**.
+**Program one short, observable phase in one cell.** Group measurements and reuse a helper for
+repeated checks. Branch on motion results. Stop the sequence on unexpected contact, a failed
+check or uncertain clearance. Print the readings and request a fresh view with `robot.look()`
+before deciding how to proceed. Never loop over physical attempts. A collision reflex requires operator recovery.
 
-Pick and place:
-1. Find the object, its height and the side the fingers go across: `p = robot.to_world('external', (x, y))`.
-2. 10 cm above it, open: `robot.goto((p[0], p[1], p[2] + 0.10), pitch=90, yaw=0, roll=0, grip='open', dry_run=True)`,
-   then without `dry_run`. Fingers across the narrower side, which must fit in 8 cm.
-3. Look with the wrist camera: is the object between the fingers?
-4. Straight down, `gentle=True`, until the TCP is 1.5-2 cm below the object's top, not under 1.5 cm above the table.
-5. `g = robot.gripper('close')`: go on only when `g.holding` is True and `g.width_m` fits the object.
-6. Up: `robot.goto(by=(0, 0, 0.10))`. Look: does it hang in the hand? Nothing watches the grip during a
-   motion; a Move notes at its end when what was held is gone.
-7. Across at that height, with nothing tall in between; then down, gently, until the object's underside is about
-   1 cm above its place. The object hangs as it was grasped: work its underside out from where you held it.
-8. `robot.gripper('open')`, straight up, look.
+Compare **at most 3 distinct paths** per goal with `robot.goto(..., dry_run=True)`, most
+promising first. Check scene clearance separately. Select only the first safe, feasible path.
+If none qualifies, stop and reassess.
 
-Pushing, pressing and inserting: `gentle=True` and small steps of 0.5 to 1 cm, with a look in between. The robot
-takes a hard contact for a collision and stops until a person has recovered it.
+Grasp in small, observable stages: open and move above the object, descend, close, check the opening and holding, lift, confirm the object moves with the hand, move above the target, descend, open, back away. An ordinary motion holds its final pose. Several motions can run in one cell, but check the return values at key steps such as grasping and releasing.
 
-Before turning a hand that holds something, think of what turns with it, and of the wrist camera. Leave the
-angles out to keep them.
+The service plans with the FR3's inverse kinematics and checks the joint limits, the table and the arm's own links. It knows nothing else in the scene, so lift above visible obstacles before moving across. When a line is refused, read the reason and choose a new target or intermediate point instead of repeating the same parameters. An explicit swing moves the TCP on a curve; check it with dry_run near obstacles.
+
+The arm has seven joints, and the service picks the elbow nearest the current one. Omit the angles to keep an object's orientation; changing the angles rotates the object and the wrist camera. home keeps the gripper and may carry an object back to the start; when it must be released, put it down and open the gripper explicitly.
